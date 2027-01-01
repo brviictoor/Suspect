@@ -213,6 +213,28 @@ mod tests {
         assert_eq!(have(home, OFFICIAL).unwrap().version, "v3.3.1");
     }
 
+    /// The version before an update is one of the same source, and going to the other source and back leaves none.
+    #[test]
+    fn going_back_a_version_stays_with_its_source() {
+        let s = Scratch::new("native-sources-before");
+        let home = &s.0;
+        let before = || native::installed(home).unwrap().before.map(|b| b.version);
+        put(home, b"MZ official", "v3.3.0", OFFICIAL);
+        put(home, b"MZ own", "v3.3.0-0.0.1", OWN);
+        assert_eq!(before(), None, "the official one is there as a source, not as the version before");
+        put(home, b"MZ own two", "v3.3.1-0.0.2", OWN);
+        assert_eq!(before().as_deref(), Some("v3.3.0-0.0.1"));
+        native::back(home).unwrap();
+        assert_eq!((active(home), in_use(home), before().as_deref()), (OWN, b"MZ own".to_vec(), Some("v3.3.1-0.0.2")));
+        assert_eq!(have(home, OFFICIAL).unwrap().version, "v3.3.0");
+        for to in [OFFICIAL, OWN] {
+            assert!(swap(home, to).unwrap());
+            assert_eq!((active(home), before()), (to, None));
+            assert_eq!(native::back(home).unwrap_err(), "native:no_before");
+        }
+        assert_eq!(in_use(home), b"MZ own");
+    }
+
     /// A copy something changed is not put in use: it is thrown away and the release is fetched.
     #[test]
     fn a_copy_that_is_not_whole_is_not_used() {

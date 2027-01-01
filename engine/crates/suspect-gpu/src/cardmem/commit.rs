@@ -117,6 +117,12 @@ fn log_allowed() -> bool {
     true
 }
 
+/// Runs `f` with [`reclaim_emergency`] doing nothing on this thread: for a caller that holds a pool's lock.
+pub(crate) fn without_reclaim<R>(f: impl FnOnce() -> R) -> R {
+    let _guard = GivingGuard::try_enter();
+    f()
+}
+
 /// Runs one synchronous emergency reclaim pass across fence-completed
 /// retirements, spill caches, proactive trim sources, empty heaps, and host
 /// mip-read pool blocks.

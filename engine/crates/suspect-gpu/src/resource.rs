@@ -1678,8 +1678,8 @@ struct Hosted {
     /// the texture with.
     layout: u32,
     clear: Option<[u32; 5]>,
-    /// The host refused to make it: not tried again.
-    refused: std::sync::atomic::AtomicBool,
+    /// The host refused to make it: not tried again, unless the card was only full ([`Refusal`]).
+    refused: Refusal,
     /// A texture of [`PLACED_TEXTURES`].
     placed: std::sync::atomic::AtomicBool,
     /// This resource was created for the append-only placed-texture table.
@@ -1705,6 +1705,108 @@ struct Hosted {
     /// [`create_committed3`]): its host copy is made castable to them too
     /// (`crate::formatviews`).
     casts: Box<[u32]>,
+}
+
+/// Why [`host_texture`] made none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NoTexture {
+    /// The card or the PC had no room for it, also after memory was given back (`crate::cardmem::commit`).
+    Full,
+    /// Anything else: it would be refused again.
+    Refused,
+}
+
+/// Whether a title texture's host copy was refused ([`Hosted::refused`]), and whether that is for good.
+///
+/// A texture the title fills ([`fills`]) can be made at any later use, as after a trim, so a full card refuses it only
+/// for now. The others are written by the host from the title's first use of them on: one made later would lack
+/// what was drawn to it.
+#[derive(Default)]
+struct Refusal(std::sync::atomic::AtomicU8);
+
+impl Refusal {
+    const FOR_NOW: u8 = 1;
+    const FOR_GOOD: u8 = 2;
+
+    fn note(&self, why: NoTexture, trimmable: bool) {
+        let for_now = why == NoTexture::Full && trimmable;
+        if for_now {
+            FULL_AT.store(crate::host::moment().max(1), std::sync::atomic::Ordering::Relaxed);
+        }
+        self.0.store(if for_now { Self::FOR_NOW } else { Self::FOR_GOOD }, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn for_good(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed) == Self::FOR_GOOD
+    }
+
+    /// Whether a use must not try to make it now.
+    fn holds(&self) -> bool {
+        match self.0.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => false,
+            Self::FOR_NOW => full_lately(),
+            _ => true,
+        }
+    }
+
+    fn lift(&self) {
+        self.0.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// As if the card had no room for any texture of the title's.
+#[cfg(test)]
+static CARD_IS_FULL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The textures a full card refused for now, for [`make_refused_again`]: a slot left null for one is not looked at again
+/// by the draws that read it, so nothing else would ask.
+static REFUSED_FOR_NOW: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+static ANY_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The most of them a submission makes: each is a texture and its fill.
+const AGAIN_A_SUBMISSION: usize = 8;
+
+fn note_refused_for_now(this: usize) {
+    let mut refused = REFUSED_FOR_NOW.lock().unwrap_or_else(|e| e.into_inner());
+    if !refused.contains(&this) {
+        refused.push(this);
+    }
+    ANY_REFUSED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Makes the host copies that slots wait for and a full card refused, once the wait after its last refusal is over
+/// ([`FULL_AT`]). Called before a submission runs, by the thread that submits (`crate::descriptor::make_waiting`).
+pub(crate) fn make_refused_again() {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !ANY_REFUSED.load(Relaxed) || full_lately() {
+        return;
+    }
+    let mut left = std::mem::take(&mut *REFUSED_FOR_NOW.lock().unwrap_or_else(|e| e.into_inner()));
+    // With the table of textures held ([`host_copy_stated`]), so nothing is given back here: that is what the wait is for.
+    crate::cardmem::commit::without_reclaim(|| {
+        for _ in 0..AGAIN_A_SUBMISSION {
+            let Some(this) = left.pop() else { break };
+            // One that is gone, made or waited for by no slot is left to its next use.
+            host_copy_stated(this as This);
+            if full_lately() {
+                // Refused again, and noted again.
+                break;
+            }
+        }
+    });
+    let mut refused = REFUSED_FOR_NOW.lock().unwrap_or_else(|e| e.into_inner());
+    left.retain(|this| !refused.contains(this));
+    refused.append(&mut left);
+    ANY_REFUSED.store(!refused.is_empty(), Relaxed);
+}
+
+/// When the card last had no room for a texture the title fills (`crate::host::moment`). One time for all of them:
+/// while the card stays full, one refused texture tries again after each wait, not every one.
+static FULL_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const FULL_WAIT_MS: u64 = if cfg!(test) { 300 } else { 2_000 };
+
+/// Whether that wait is still on.
+fn full_lately() -> bool {
+    !crate::host::long_ago(FULL_AT.load(std::sync::atomic::Ordering::Relaxed), FULL_WAIT_MS, 0)
 }
 
 impl Hosted {
@@ -2109,7 +2211,7 @@ pub(crate) fn host_waits(this: This) -> bool {
     }
     let r = resource(this);
     r.desc.dimension != BUFFER
-        && !r.host.refused.load(std::sync::atomic::Ordering::Relaxed)
+        && !r.host.refused.for_good()
         && !r.host.has_made(fills(&r.desc))
 }
 
@@ -2145,14 +2247,14 @@ fn hosted(this: This, make: bool) -> Option<Made> {
     if let Some(made) = r.host.get_made(trimmable) {
         return Some(made);
     }
-    if !make || r.host.refused.load(Relaxed) {
+    if !make || r.host.refused.holds() {
         return None;
     }
     let _guard = r.host.making.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(made) = r.host.get_made(trimmable) {
         return Some(made);
     }
-    if r.host.refused.load(Relaxed) {
+    if r.host.refused.holds() {
         return None;
     }
     let clear = r
@@ -2170,10 +2272,18 @@ fn hosted(this: This, make: bool) -> Option<Made> {
         Backing::Address(at) if !r.host.placed.load(Relaxed) => at as usize,
         _ => 0,
     };
-    let Some((texture, casts, s3_upgraded_rtv)) = host_texture(&r.desc, layout, clear, Some(&r.host.casts), (at, std::ptr::from_ref(r) as usize), None) else {
-        r.host.refused.store(true, Relaxed);
-        return None;
+    let made = host_texture(&r.desc, layout, clear, Some(&r.host.casts), (at, std::ptr::from_ref(r) as usize), None);
+    let (texture, casts, s3_upgraded_rtv) = match made {
+        Ok(made) => made,
+        Err(why) => {
+            r.host.refused.note(why, trimmable);
+            if !r.host.refused.for_good() {
+                note_refused_for_now(this as usize);
+            }
+            return None;
+        }
     };
+    r.host.refused.lift();
     // Over the name `host_texture` gave it: the title's object, and the
     // name the title gave that, for a report of a fault on the card.
     crate::host::name(&texture, || {
@@ -3483,13 +3593,13 @@ fn host_texture(
     title: Option<&[u32]>,
     (at, object): (usize, usize),
     placed_bytes: Option<&mut u64>,
-) -> Option<(windows::Win32::Graphics::Direct3D12::ID3D12Resource, Box<[u32]>, bool)> {
+) -> Result<(windows::Win32::Graphics::Direct3D12::ID3D12Resource, Box<[u32]>, bool), NoTexture> {
     // (The description it is made with: [`host_desc`].)
     use windows::Win32::Graphics::Direct3D12::*;
     if desc.dimension == BUFFER {
-        return None;
+        return Err(NoTexture::Refused);
     }
-    let host = crate::host::host()?;
+    let host = crate::host::host().ok_or(NoTexture::Refused)?;
     let mut d = host_desc(desc);
     let half = title.is_some() && crate::ui_half::wanted_now(d.width, d.height, d.format, d.flags, d.mip_levels, at);
     if half {
@@ -3571,15 +3681,15 @@ fn host_texture(
         } else {
             D3D12_RESOURCE_STATES(crate::host::legal_for(d.flags, crate::host::texture_state(state)) as i32)
         };
-        let (texture, bytes) = crate::texheap::texture(host, (&raw const d).cast(), state)?;
+        let (texture, bytes) = crate::texheap::texture(host, (&raw const d).cast(), state).ok_or(NoTexture::Refused)?;
         if let Some(out) = placed_bytes {
             *out = bytes;
         }
         name(&texture, d.flags, false);
         crate::host::note_texture(what, &texture);
-        return Some((texture, Box::default(), false));
+        return Ok((texture, Box::default(), false));
     };
-    let device = host.device10()?;
+    let device = host.device10().ok_or(NoTexture::Refused)?;
     let mut casts = crate::formatviews::casts_for(d.format, d.flags, d.sample_count, title);
     if !casts.is_empty() && crate::formatviews::casting().is_none() {
         crate::formatviews::add(crate::formatviews::N::NoCap, 1);
@@ -3719,13 +3829,42 @@ fn host_texture(
     let mut plain_use = plain;
     let mut clear_use = clear_value.or(synthetic_clear);
     let mut use_pool = true;
+    let full = |made: &windows::core::Result<Option<ID3D12Resource>>| {
+        made.as_ref().is_err_and(|e| crate::cardmem::commit::is_oom_hresult(e.code()))
+    };
+    // OS / D3D12 commit-refusal single retry (SUSPECT_COMMIT_GIVE_BACK).
+    let give_back = |made: windows::core::Result<Option<ID3D12Resource>>,
+                     again: &mut dyn FnMut() -> windows::core::Result<Option<ID3D12Resource>>| {
+        let mut first = made.err();
+        crate::cardmem::commit::retry_once_with(
+            crate::cardmem::commit::give_back_on(),
+            "host texture",
+            footprint(&d).map_or(0, |f| f.size),
+            |e: &windows::core::Error| crate::cardmem::commit::is_oom_hresult(e.code()),
+            crate::cardmem::commit::reclaim_emergency,
+            || first.take().map_or_else(&mut *again, Err),
+        )
+    };
+    #[cfg(test)]
+    let make = |a: &_, b: &_, c: Option<&_>, d: bool, e: &_| {
+        if CARD_IS_FULL.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(windows::Win32::Foundation::E_OUTOFMEMORY.into());
+        }
+        make(a, b, c, d, e)
+    };
     let mut made = make(&desc1_use, &plain_use, clear_use.as_ref(), use_pool, &casts);
+    // Before the fallbacks below: they are for a host that refuses the description, and on a full card each would give up
+    // a part of it (the casts, the clear value) for nothing.
+    let gave_back = full(&made);
+    if gave_back {
+        made = give_back(made, &mut || make(&desc1_use, &plain_use, clear_use.as_ref(), use_pool, &casts));
+    }
     // A host that refuses a not-resident texture creates it resident, as before.
     if heap_flags.get() != D3D12_HEAP_FLAG_NONE && !matches!(made, Ok(Some(_))) {
         heap_flags.set(D3D12_HEAP_FLAG_NONE);
         made = make(&desc1_use, &plain_use, clear_use.as_ref(), use_pool, &casts);
     }
-    if !matches!(made, Ok(Some(_))) && clear_value.is_none() && synthetic_clear.is_some() {
+    if !matches!(made, Ok(Some(_))) && !full(&made) && clear_value.is_none() && synthetic_clear.is_some() {
         static SAID_CLEAR: std::sync::Once = std::sync::Once::new();
         SAID_CLEAR.call_once(|| {
             tracing::warn!(
@@ -3738,7 +3877,7 @@ fn host_texture(
         clear_use = None;
         made = make(&desc1_use, &plain_use, clear_use.as_ref(), use_pool, &casts);
     }
-    if !matches!(made, Ok(Some(_))) && s3_upgraded_rtv {
+    if !matches!(made, Ok(Some(_))) && !full(&made) && s3_upgraded_rtv {
         static SAID_RTV: std::sync::Once = std::sync::Once::new();
         SAID_RTV.call_once(|| {
             tracing::warn!(
@@ -3755,7 +3894,7 @@ fn host_texture(
         use_pool = false;
         made = make(&desc1_use, &plain_use, clear_use.as_ref(), use_pool, &casts);
     }
-    if !casts.is_empty() && !matches!(made, Ok(Some(_))) {
+    if !casts.is_empty() && !matches!(made, Ok(Some(_))) && !full(&made) {
         crate::formatviews::add(crate::formatviews::N::Failed, 1);
         static SAID: std::sync::Once = std::sync::Once::new();
         SAID.call_once(|| {
@@ -3799,32 +3938,8 @@ fn host_texture(
         heap_flags.set(D3D12_HEAP_FLAG_NONE);
         made = make(&desc1_use, &plain_use, clear_use.as_ref(), use_pool, &casts);
     }
-    // OS / D3D12 commit-refusal single retry (SUSPECT_COMMIT_GIVE_BACK).
-    if let Err(ref err) = made
-        && crate::cardmem::commit::is_oom_hresult(err.code())
-    {
-        let est_bytes = footprint(&d).map_or(0, |f| f.size);
-        let mut first = Some(err.clone());
-        let retry = crate::cardmem::commit::retry_once_with(
-            crate::cardmem::commit::give_back_on(),
-            "host texture",
-            est_bytes,
-            |e: &windows::core::Error| crate::cardmem::commit::is_oom_hresult(e.code()),
-            crate::cardmem::commit::reclaim_emergency,
-            || {
-                if let Some(e) = first.take() {
-                    return Err(e);
-                }
-                match make(&desc1_use, &plain_use, clear_use.as_ref(), use_pool, &casts) {
-                    Ok(Some(t)) => Ok(t),
-                    Ok(None) => Err(windows::core::Error::from(windows::Win32::Foundation::E_OUTOFMEMORY)),
-                    Err(e) => Err(e),
-                }
-            },
-        );
-        if let Ok(t) = retry {
-            made = Ok(Some(t));
-        }
+    if full(&made) && !gave_back {
+        made = give_back(made, &mut || make(&desc1_use, &plain_use, clear_use.as_ref(), use_pool, &casts));
     }
     match made {
         Ok(Some(t)) => {
@@ -3843,11 +3958,12 @@ fn host_texture(
             if half {
                 crate::ui_half::halved(&t);
             }
-            Some((t, casts.into_boxed_slice(), s3_upgraded_rtv))
+            Ok((t, casts.into_boxed_slice(), s3_upgraded_rtv))
         }
         made => {
-            tracing::warn!(error = ?made.err(), desc = ?d, layout = state, "no host texture");
-            None
+            let why = if full(&made) { NoTexture::Full } else { NoTexture::Refused };
+            tracing::warn!(error = ?made.err(), desc = ?d, layout = state, ?why, "no host texture");
+            Err(why)
         }
     }
 }
@@ -3960,7 +4076,7 @@ fn new_resource(
             // SAFETY: the title passes a whole clear value (the format,
             // then color or depth and stencil: 5 words) or null.
             clear: (!clear.is_null()).then(|| unsafe { clear.cast::<[u32; 5]>().read_unaligned() }),
-            refused: std::sync::atomic::AtomicBool::new(false),
+            refused: Refusal::default(),
             placed: std::sync::atomic::AtomicBool::new(false),
             census_placed: false,
             evented: std::sync::atomic::AtomicBool::new(false),
@@ -4425,7 +4541,7 @@ fn at_handle(
             let _ = resource.host.set_made(fills(&resource.desc), (host, None));
         }
         // For good: a later use must not make a texture of its own, with nothing to fill it from.
-        None => resource.host.refused.store(true, std::sync::atomic::Ordering::Relaxed),
+        None => resource.host.refused.note(NoTexture::Refused, false),
     }
     resource.host.host_written.store(true, std::sync::atomic::Ordering::Relaxed);
     // (If handing out fails, the object is dropped here, and names the handle no more.)
@@ -4622,7 +4738,7 @@ pub(crate) fn placed_host_desc(desc: &[u32; 14]) -> Option<windows::Win32::Graph
 #[cfg(test)]
 pub(crate) fn title_texture_for_test(desc: &[u32; 14]) -> Option<windows::Win32::Graphics::Direct3D12::ID3D12Resource> {
     let d = unsafe { desc.as_ptr().cast::<ResourceDesc>().read_unaligned() };
-    host_texture(&d, 0, std::ptr::null(), Some(&[]), (0, 0), None).map(|(texture, _, _)| texture)
+    host_texture(&d, 0, std::ptr::null(), Some(&[]), (0, 0), None).ok().map(|(texture, _, _)| texture)
 }
 
 #[cfg(test)]
@@ -4642,7 +4758,7 @@ pub(crate) fn placed_host_texture_with(
     let d = unsafe { desc.as_ptr().cast::<ResourceDesc>().read_unaligned() };
     let mut bytes = 0;
     let state = if common_layout { COMMON_LAYOUT } else { COPY_DEST };
-    let (texture, _, _) = host_texture(&d, state, std::ptr::null(), None, (0, 0), Some(&mut bytes))?;
+    let (texture, _, _) = host_texture(&d, state, std::ptr::null(), None, (0, 0), Some(&mut bytes)).ok()?;
     Some((texture, bytes))
 }
 
@@ -6404,6 +6520,99 @@ mod resource_desc1_tests {
         assert!(!made_again_whole(&make(base_desc, Backing::Address(0x1000_0000 as *mut u8), true, false, true), &pool));
         assert!(!made_again_whole(&make(base_desc, Backing::Handle(0x4000_0000_0000_0001), true, false, false), &pool));
         assert!(!made_again_whole(&make(base_desc, Backing::Address(0x2500_0000 as *mut u8), true, false, false), &pool));
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::{
+        ANY_REFUSED, CARD_IS_FULL, FULL_WAIT_MS, HeapProperties, NoTexture, RESOURCE_IIDS, Refusal, ResourceDesc, This,
+        create_committed, host_copy, host_waits, make_refused_again, resource, resource_release,
+    };
+    use std::ptr::{from_ref, null};
+    use std::sync::atomic::Ordering::Relaxed;
+
+    const UNORDERED: u32 = 4;
+
+    fn title_texture(flags: u32) -> This {
+        let heap = HeapProperties { kind: 1, cpu_pages: 0, pool: 0, creation_nodes: 1, visible_nodes: 1 };
+        let desc = ResourceDesc {
+            dimension: 3,
+            alignment: 0,
+            width: 64,
+            height: 64,
+            depth_or_array_size: 1,
+            mip_levels: 1,
+            format: 28,
+            sample_count: 1,
+            sample_quality: 0,
+            layout: 0,
+            flags,
+        };
+        let mut this = null();
+        assert_eq!(create_committed(null(), from_ref(&heap), 0, from_ref(&desc), 0, null(), &RESOURCE_IIDS[0], &mut this), 0);
+        this
+    }
+
+    fn wait_out() {
+        std::thread::sleep(std::time::Duration::from_millis(FULL_WAIT_MS + 200));
+    }
+
+    /// In a process of its own: the card is full for every texture of it.
+    #[test]
+    fn textures_a_full_card_refused_are_made_once_it_has_room() {
+        let name = concat!(module_path!(), "::textures_a_full_card_refused_are_made_once_it_has_room");
+        crate::cardmem::isolated_gpu_test(name, None, || {
+            if crate::host::host().is_none() {
+                eprintln!("skip: no D3D12 device");
+                return;
+            }
+            let (drawn, waited, unused, written) = (title_texture(0), title_texture(0), title_texture(0), title_texture(UNORDERED));
+            // The slot itself does not matter: a handle in no heap.
+            crate::descriptor::wait_for_test(waited as usize, 0x10);
+            CARD_IS_FULL.store(true, Relaxed);
+            for texture in [drawn, waited, unused, written] {
+                assert!(host_copy(texture).is_none());
+            }
+            assert!([drawn, waited, unused].into_iter().all(host_waits), "a slot written now waits too");
+            assert!(!host_waits(written), "what is drawn to it now is lost: for good");
+
+            // Still full after the wait: refused again, and still to be made.
+            wait_out();
+            make_refused_again();
+            assert!(host_waits(waited) && ANY_REFUSED.load(Relaxed));
+
+            CARD_IS_FULL.store(false, Relaxed);
+            assert!(host_copy(drawn).is_none(), "too soon after the last refusal");
+            wait_out();
+            make_refused_again();
+            assert!(!host_waits(waited), "made for its slot, with no use of it");
+            assert!(host_waits(unused), "no slot waits for it");
+            assert!(host_copy(drawn).is_some() && host_copy(unused).is_some(), "made at their next use");
+            assert!(host_copy(written).is_none());
+            assert!(!ANY_REFUSED.load(Relaxed));
+            assert!(!resource(drawn).host.refused.holds());
+            for texture in [drawn, waited, unused, written] {
+                assert_eq!(resource_release(texture), 0);
+            }
+        });
+    }
+
+    #[test]
+    fn a_full_card_refuses_only_what_the_title_fills_for_now() {
+        let refusal = Refusal::default();
+        assert!(!refusal.holds() && !refusal.for_good());
+        refusal.note(NoTexture::Full, true);
+        assert!(!refusal.for_good(), "its slots go on waiting for it");
+        assert!(refusal.holds(), "not at every use while the card is full");
+        refusal.lift();
+        assert!(!refusal.holds() && !refusal.for_good());
+
+        for (why, trimmable) in [(NoTexture::Full, false), (NoTexture::Refused, true), (NoTexture::Refused, false)] {
+            let refusal = Refusal::default();
+            refusal.note(why, trimmable);
+            assert!(refusal.holds() && refusal.for_good(), "{why:?} {trimmable}");
+        }
     }
 }
 

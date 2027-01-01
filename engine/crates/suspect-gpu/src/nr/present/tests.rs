@@ -863,9 +863,11 @@ fn what_was_made_for_the_model_goes_with_it() {
         hudless::follow_the_model();
         assert!(hudless::wanted() && hudless::estimated_vram_bytes() == 4 * ONE);
         crate::mv_flicker::set_mode(0);
+        assert_eq!((hudless::wanted(), hudless::estimated_vram_bytes()), (false, 0), "nothing reads them any more");
         // The model refuses: it is off for the run.
         upscaled_by(crate::dlss::DLSS);
         hudless::update_wanted();
+        assert_ne!(copied(host, &stage), 0);
         assert!(hudless::wanted() && !hudless::for_generators() && hudless::estimated_vram_bytes() != 0);
         answer(Answer::Refuses);
         assert!(stage.paint(1, false).is_none() && !on() && !hudless::wanted(), "{}", status());

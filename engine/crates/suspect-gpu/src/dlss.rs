@@ -3679,6 +3679,10 @@ fn dispatch_recorded(ctx: &Context, desc: *const u8, title_list: This) -> u32 {
     );
     record_dispatched_sizes(render, upscale);
     crate::list::with_state(title_list, |list, _| crate::barriers::flush(list));
+    if ctx.fsr.is_some() || ctx.xess.is_some() {
+        // The model of the DLSS there was before goes once its lists have run: no DLSS dispatch comes to see to it.
+        reap_completed_leases(crate::frame::current(), crate::host::submissions());
+    }
     if let Some(fsr) = &ctx.fsr {
         return crate::fsr::dispatch(fsr, ctx.flags, desc, title_list, if force_reset { reset_req } else { 0 });
     }

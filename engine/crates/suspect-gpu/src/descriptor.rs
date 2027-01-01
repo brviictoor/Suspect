@@ -2553,6 +2553,11 @@ fn wait_for(resource: usize, handle: u64) {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn wait_for_test(resource: usize, handle: u64) {
+    wait_for(resource, handle);
+}
+
 /// Makes the host slots that waited for a texture's host copy, for the
 /// textures made since the last call. Called before a submission runs, by
 /// the thread that submits: a slot is read when a list runs.
@@ -2563,6 +2568,7 @@ pub(crate) fn make_waiting() {
     for resource in stated {
         crate::resource::host_copy_stated(resource as This);
     }
+    crate::resource::make_refused_again();
     let made = std::mem::take(&mut *MADE_LATE.lock().unwrap_or_else(|e| e.into_inner()));
     for resource in made {
         let handles = WAITING

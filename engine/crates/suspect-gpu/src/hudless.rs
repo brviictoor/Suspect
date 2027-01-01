@@ -52,7 +52,7 @@ static WANTED: AtomicBool = AtomicBool::new(false);
 static FOR_GENERATORS: AtomicBool = AtomicBool::new(false);
 /// That model read them (`crate::nr::reads_the_present`) at the last [`update_wanted`].
 static FOR_THE_MODEL: AtomicBool = AtomicBool::new(false);
-/// The model has gone and nothing else takes the copies ([`let_go`]): a draw that asked just before makes none.
+/// Nothing takes the copies any more ([`let_go`]): a draw that asked just before makes none.
 static LET_GO: AtomicBool = AtomicBool::new(false);
 
 /// The draw path only reads the cached capture state.
@@ -94,19 +94,23 @@ pub(crate) fn update_wanted() {
     ) || (!off && crate::xefg::presents() && crate::xefg::requested_generated() != 0);
     let model = crate::nr::reads_the_present();
     let wanted = needed || (!off && model);
-    LET_GO.store(false, Ordering::Relaxed);
+    // Only once they are wanted again: a second update with nothing to take them keeps the late draws out.
+    if wanted {
+        LET_GO.store(false, Ordering::Relaxed);
+    }
     FOR_GENERATORS.store(needed, Ordering::Relaxed);
-    WANTED.store(wanted, Ordering::Relaxed);
+    let ended = WANTED.swap(wanted, Ordering::Relaxed) && !wanted;
     if !needed {
         let_go_of_the_drawn();
     }
-    if FOR_THE_MODEL.swap(model, Ordering::Relaxed) && !model {
+    let model_gone = FOR_THE_MODEL.swap(model, Ordering::Relaxed) && !model;
+    if model_gone || ended {
         let_go(wanted);
     }
 }
 
-/// The model reads the copies no more: what was made for it goes, once nothing in flight uses it. The generators keep the
-/// textures they have without it.
+/// The model reads the copies no more, or nothing does: what was made for it goes, once nothing in flight uses it. The
+/// generators keep the textures they have without it.
 fn let_go(generators: bool) {
     if generators {
         let more = lock(&HUD_TEXTURES).as_mut().map(|t| t.textures.split_off(t.textures.len().min(for_the_generators())));
@@ -1033,6 +1037,33 @@ mod tests {
         assert!(hudless_texture(source.texture(), 9).is_some());
         assert_eq!(made(), most);
         drop(lock(&HUD_TEXTURES).take());
+    }
+
+    #[test]
+    fn the_copies_go_when_nothing_takes_them_any_more() {
+        use super::{estimated_vram_bytes, hudless_texture, scratch, update_wanted, wanted};
+        let name = concat!(module_path!(), "::the_copies_go_when_nothing_takes_them_any_more");
+        crate::cardmem::isolated_gpu_test(name, None, || {
+            if crate::host::host().is_none() {
+                eprintln!("skip: no D3D12 device");
+                return;
+            }
+            let source = Drawn::new();
+            crate::mv_flicker::set_mode(1);
+            update_wanted();
+            assert!(wanted());
+            assert!(hudless_texture(source.texture(), 0).is_some() && scratch(source.texture()).is_some());
+            assert_ne!(estimated_vram_bytes(), 0);
+            crate::mv_flicker::set_mode(0);
+            update_wanted();
+            assert!(!wanted());
+            assert_eq!(estimated_vram_bytes(), 0);
+            assert!(hudless_texture(source.texture(), 1).is_none(), "a draw that asked just before");
+            // And back again.
+            crate::mv_flicker::set_mode(1);
+            update_wanted();
+            assert!(hudless_texture(source.texture(), 2).is_some());
+        });
     }
 
     #[test]

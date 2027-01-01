@@ -1668,15 +1668,30 @@ fn describe(texture: &ID3D12Resource) -> (D3D12_RESOURCE_DESC, (u64, u32, i32)) 
 
 /// A texture of ours like `desc`, in `state`.
 pub(crate) fn texture(desc: &D3D12_RESOURCE_DESC, state: D3D12_RESOURCE_STATES) -> Option<ID3D12Resource> {
-    let host = crate::host::host()?;
+    make_texture(desc, state).ok()
+}
+
+/// [`texture`], with the reason when there is none. A card with no room left gives back what it can and is asked once
+/// more (`crate::cardmem::commit`).
+fn make_texture(desc: &D3D12_RESOURCE_DESC, state: D3D12_RESOURCE_STATES) -> windows::core::Result<ID3D12Resource> {
+    let host = crate::host::host().ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
     let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
-    let mut made: Option<ID3D12Resource> = None;
-    // SAFETY: plain creation of a texture.
-    match unsafe { host.device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, desc, state, None, &mut made) } {
-        Ok(()) => made.inspect(|t| {
-            crate::hostmem::committed(crate::hostmem::Pool::FrameGen, &heap, t);
-            crate::residency::set_resource(&host.device, t, crate::residency::Priority::Critical);
-        }),
+    // SAFETY: a plain description.
+    let bytes = unsafe { host.device.GetResourceAllocationInfo(0, &[*desc]) }.SizeInBytes;
+    // The size of a description the device does not take.
+    let bytes = if bytes == u64::MAX { 0 } else { bytes };
+    let made = crate::cardmem::commit::retry_d3d12_oom("frame generation texture", bytes, || {
+        let mut made: Option<ID3D12Resource> = None;
+        // SAFETY: plain creation of a texture.
+        unsafe { host.device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, desc, state, None, &mut made) }?;
+        made.ok_or_else(|| windows::Win32::Foundation::E_FAIL.into())
+    });
+    match made {
+        Ok(t) => {
+            crate::hostmem::committed(crate::hostmem::Pool::FrameGen, &heap, &t);
+            crate::residency::set_resource(&host.device, &t, crate::residency::Priority::Critical);
+            Ok(t)
+        }
         Err(e) => {
             static SAID: AtomicBool = AtomicBool::new(false);
             if !SAID.swap(true, Relaxed) {
@@ -1688,7 +1703,7 @@ pub(crate) fn texture(desc: &D3D12_RESOURCE_DESC, state: D3D12_RESOURCE_STATES) 
                     "frame generation: a texture of ours could not be made (said once)"
                 );
             }
-            None
+            Err(e)
         }
     }
 }
@@ -2685,6 +2700,8 @@ struct Presenting {
     feature: Option<Arc<Feature>>,
     /// What a feature that could not be made was asked for: not asked again.
     refused: Option<Made>,
+    /// The card had no room for the pictures ([`NoRoom`]).
+    no_room: NoRoom,
     retiring: Vec<(u64, u64, Box<dyn std::any::Any + Send>)>,
     waiting: VecDeque<Waiting>,
     /// The title's last present, and the time between its presents.
@@ -3013,6 +3030,7 @@ impl Presenting {
             cadence: Cadence::default(),
             feature: None,
             refused: None,
+            no_room: NoRoom::default(),
             retiring: Vec::new(),
             waiting: VecDeque::new(),
             last: None,
@@ -3632,7 +3650,14 @@ impl Presenting {
     /// Our pictures for a frame of this size and format, with `count`
     /// generated ones, and our copies for the planes `over` it.
     #[inline(never)]
-    fn pictures_for(&mut self, slot: usize, size: [u32; 2], format: DXGI_FORMAT, count: usize, over: &[Over]) -> Option<Arc<Pictures>> {
+    fn pictures_for(
+        &mut self,
+        slot: usize,
+        size: [u32; 2],
+        format: DXGI_FORMAT,
+        count: usize,
+        over: &[Over],
+    ) -> windows::core::Result<Arc<Pictures>> {
         let key = (size[0], size[1], format.0);
         let (over_descs, over_for): (Vec<_>, Vec<_>) = over.iter().map(|plane| describe(&plane.0.texture)).unzip();
         if let Some(p) = self.pictures[slot].as_ref().filter(|p| {
@@ -3641,7 +3666,7 @@ impl Presenting {
                 && p.generated.len() <= MOST_GENERATED as usize
                 && p.over_for == over_for
         }) {
-            return Some(p.clone());
+            return Ok(p.clone());
         }
         let desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
@@ -3654,8 +3679,8 @@ impl Presenting {
             Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
             ..Default::default()
         };
-        let kept = texture(&desc, PICTURE_REST)?;
-        let generated = (0..count).map(|_| texture(&desc, PICTURE_REST)).collect::<Option<Vec<_>>>()?;
+        let kept = make_texture(&desc, PICTURE_REST)?;
+        let generated = (0..count).map(|_| make_texture(&desc, PICTURE_REST)).collect::<windows::core::Result<Vec<_>>>()?;
         // As the title's, less what only its own use needs: a copy is
         // written by copies and read by the draw.
         let over = over_descs
@@ -3664,9 +3689,9 @@ impl Presenting {
             .map(|(mut desc, plane)| {
                 desc.Alignment = 0;
                 desc.Flags = D3D12_RESOURCE_FLAG_NONE;
-                Some((texture(&desc, OVER_REST)?, plane.1))
+                Ok((make_texture(&desc, OVER_REST)?, plane.1))
             })
-            .collect::<Option<Vec<_>>>()?;
+            .collect::<windows::core::Result<Vec<_>>>()?;
         let survey = match over_for[..] {
             [(width, height, _)] if crate::fgui::on() => crate::fgui::Survey::new([width as u32, height]),
             _ => None,
@@ -3675,7 +3700,7 @@ impl Presenting {
         if let Some(old) = self.pictures[slot].replace(made.clone()) {
             self.retire(Box::new(old));
         }
-        Some(made)
+        Ok(made)
     }
 }
 
@@ -4153,6 +4178,31 @@ fn gives_up(failures: u32) -> bool {
     failures >= FAILURES_TO_GIVE_UP
 }
 
+/// How long the title's frames go as they are before a card that had no room for the pictures is asked again.
+const NO_ROOM_WAIT: Duration = Duration::from_secs(3);
+
+/// The times in a row the card had no room for the pictures, and the last of them. Room comes back as the title
+/// streams, so it is no reason to give a generator up until it has gone on for [`FAILURES_TO_GIVE_UP`] tries.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct NoRoom {
+    tries: u32,
+    last: Option<Instant>,
+}
+
+impl NoRoom {
+    /// Whether it is too soon to ask the card again.
+    fn waits(&self, now: Instant) -> bool {
+        self.last.is_some_and(|last| now.saturating_duration_since(last) < NO_ROOM_WAIT)
+    }
+
+    /// Notes that there was no room at `now`. Whether to ask again later.
+    fn again(&mut self, now: Instant) -> bool {
+        self.tries += 1;
+        self.last = Some(now);
+        !gives_up(self.tries)
+    }
+}
+
 /// Why a generator is given up after failures in a row, the last of them
 /// for `why`.
 fn failures_in_a_row(why: &str) -> String {
@@ -4182,8 +4232,24 @@ fn to_try(
 #[cfg(test)]
 mod give_up_tests {
     use super::{
-        FAILURES_TO_GIVE_UP, Generator, failures_in_a_row, give_up_line, gives_up, to_try,
+        FAILURES_TO_GIVE_UP, Generator, NO_ROOM_WAIT, NoRoom, failures_in_a_row, give_up_line, gives_up, to_try,
     };
+
+    #[test]
+    fn a_full_card_is_asked_again_after_a_wait_and_given_up_at_the_eighth_time() {
+        let mut now = std::time::Instant::now();
+        let mut room = NoRoom::default();
+        assert!(!room.waits(now), "nothing failed yet");
+        for _ in 1..FAILURES_TO_GIVE_UP {
+            assert!(room.again(now), "try {}", room.tries);
+            assert!(room.waits(now) && room.waits(now + NO_ROOM_WAIT / 2));
+            now += NO_ROOM_WAIT;
+            assert!(!room.waits(now));
+        }
+        assert!(!room.again(now), "the eighth in a row");
+        room = NoRoom::default();
+        assert!(room.again(now), "pictures made in between start the count anew");
+    }
 
     #[test]
     fn a_generator_is_given_up_at_the_eighth_failure_in_a_row() {
@@ -4849,7 +4915,7 @@ fn present_frame(
             }
         },
     };
-    if each > 0 && p.refused == Some(wanted) {
+    if (each > 0 && p.refused == Some(wanted)) || p.no_room.waits(now) {
         let out = aside(p, failed);
         drop(presenting);
         maybe_emit_native_fg_state(generator, asked_raw, each, false, cur_pic_bytes);
@@ -4860,16 +4926,38 @@ fn present_frame(
     for batch in p.batches.iter_mut().flatten() {
         batch.warp = None;
     }
-    let Some(pictures) = p.pictures_for(slot, size, format, each as usize, over) else {
-        give_up(
-            generator,
-            format_args!("no textures for the generated frames"),
-            || None,
-        );
-        let out = aside(p, failed);
-        drop(presenting);
-        maybe_emit_native_fg_state(generator, asked_raw, each, false, cur_pic_bytes);
-        return out;
+    let pictures = match p.pictures_for(slot, size, format, each as usize, over) {
+        Ok(pictures) => {
+            p.no_room = NoRoom::default();
+            pictures
+        }
+        Err(e) => {
+            let full = crate::cardmem::commit::is_oom_hresult(e.code());
+            if full && p.no_room.again(now) {
+                // The ones of another size or count go, so that the next try finds their room.
+                if let Some(old) = p.pictures[slot].take() {
+                    p.retire(Box::new(old));
+                }
+                static SAID: AtomicBool = AtomicBool::new(false);
+                if !SAID.swap(true, Relaxed) {
+                    tracing::warn!(
+                        "frame generation: the card has no room for the generated frames; the title's frames are \
+                         presented as they are, and it is tried again in {} s (said once)",
+                        NO_ROOM_WAIT.as_secs()
+                    );
+                }
+            } else {
+                give_up(
+                    generator,
+                    format_args!("no textures for the generated frames"),
+                    || None,
+                );
+            }
+            let out = aside(p, failed);
+            drop(presenting);
+            maybe_emit_native_fg_state(generator, asked_raw, each, false, cur_pic_bytes);
+            return out;
+        }
     };
     let pic_bytes = p.pictures_bytes();
     let motion = inputs.late_input.map(|input| {

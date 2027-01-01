@@ -1,13 +1,13 @@
-# Mudanças deste fork
+# Changes in this fork
 
-Este é um fork não oficial do [Suspect](https://github.com/DKSus17/Suspect), de DKSus17. O número antes do traço é a versão original em que ele se baseia, e o de depois é a do fork.
+This is an unofficial fork of [Suspect](https://github.com/DKSus17/Suspect) by DKSus17. The number before the dash is the original version it is based on, and the one after it is the fork's own.
 
 ## v3.3.0-0.0.1
 
-- Em **Biblioteca → Versões** dá para trocar entre o SUSPECT NATIVE oficial e um compilado por você, que entra por **Adicionar programa**. Jogos salvos, configurações e cache são os mesmos nos dois.
-- O launcher se atualiza por este repositório, com uma lista assinada pela chave do fork. O SUSPECT CLASSIC, as novidades e o SUSPECT NATIVE oficial continuam vindo do repositório original.
-- Em placas NVIDIA, cada sessão guarda a temperatura mais alta e por quanto tempo o calor segurou o clock. Se o PC desligar com o jogo aberto, a última leitura aparece na próxima vez que o launcher abrir.
-- Os textos em português foram reescritos.
-- O visual é violeta e a animação de abertura é outra.
+- **Library → Versions** can switch between the official SUSPECT NATIVE and one you compiled, which you add with **Add program**. Both use the same saved games, settings and cache.
+- The launcher updates from this repository, through a list signed with the fork's key. SUSPECT CLASSIC, the news and the official SUSPECT NATIVE still come from the original repository.
+- On NVIDIA cards, each session keeps the highest temperature and how long heat held the clock down. If the PC shuts down with the game open, the last reading is shown the next time the launcher starts.
+- The Portuguese texts were rewritten.
+- The launcher is violet and has a new opening animation.
 
-O código do SUSPECT CLASSIC neste repositório tenta de novo as alocações que a placa recusou por falta de memória, mas esse motor não vem compilado aqui.
+The SUSPECT CLASSIC source in this repository retries the allocations that the card refused for lack of memory, but that engine is not compiled here.

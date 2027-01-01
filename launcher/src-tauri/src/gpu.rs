@@ -555,6 +555,15 @@ pub(crate) fn reg_dword(key: HKEY, sub: &str, value: &str) -> Option<u32> {
     (r == ERROR_SUCCESS).then_some(v)
 }
 
+/// Eight bytes that Windows keeps as such (a point in time, for one).
+pub(crate) fn reg_u64(key: HKEY, sub: &str, value: &str) -> Option<u64> {
+    let (sub, value) = (HSTRING::from(sub), HSTRING::from(value));
+    let (mut v, mut size) = ([0u8; 8], 8u32);
+    // SAFETY: the buffer and its size in bytes are ours for the call.
+    let r = unsafe { RegGetValueW(key, &sub, &value, RRF_RT_REG_BINARY, None, Some(v.as_mut_ptr().cast()), Some(&mut size)) };
+    (r == ERROR_SUCCESS && size == 8).then(|| u64::from_le_bytes(v))
+}
+
 /// The number in Windows' "Update Revision": four bytes, or eight with the number in the last four. 0 for anything else.
 fn microcode_of(value: &[u8]) -> u32 {
     match value.len() {

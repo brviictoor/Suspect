@@ -3,6 +3,7 @@
 //! times file) and how it ended. On this PC only.
 
 use crate::frametimes::Stats;
+use crate::heat::Heat;
 use crate::home::{self, Home};
 use crate::logscan::Summary;
 use serde::{Deserialize, Serialize};
@@ -34,6 +35,8 @@ pub struct Session {
     pub summary: Summary,
     /// From the frame times file; `None`: not measured.
     pub stats: Option<Stats>,
+    /// The card's; `None`: not an NVIDIA one, or it did not answer.
+    pub heat: Option<Heat>,
 }
 
 fn file(home: &Home) -> std::path::PathBuf {
@@ -77,6 +80,17 @@ pub fn save(home: &Home, all: &[Session]) -> Result<(), String> {
     home::write_atomic(&file(home), serde_json::to_string(all).map_err(|e| e.to_string())?.as_bytes())
 }
 
+/// Notes the card's heat with a session that was just kept.
+pub fn warm(home: &Home, mut s: Session, heat: Heat) -> Result<Session, String> {
+    s.heat = Some(heat);
+    let mut all = load(home);
+    if let Some(kept) = all.iter_mut().find(|o| o.id == s.id) {
+        kept.heat = s.heat;
+        save(home, &all)?;
+    }
+    Ok(s)
+}
+
 /// Forgets sessions (an empty list: all of them). The logs stay until they are cleaned.
 pub fn forget(home: &Home, ids: &[u64]) -> Result<(), String> {
     let mut all = load(home);
@@ -109,8 +123,20 @@ pub fn record(home: &Home, start: &crate::engine::Start, ended: &crate::engine::
             settings,
             summary,
             stats,
+            heat: None,
         },
     )
+}
+
+#[test]
+fn heat_is_noted_with_its_own_session_and_an_earlier_file_has_none() {
+    let s = home::scratch::Scratch::new("sessions-heat");
+    let early = r#"[{"id":5,"engine":"native-3.2.0","outcome":"ok"}]"#;
+    home::write_atomic(&file(&s.0), early.as_bytes()).unwrap();
+    let heat = Heat { max_c: 79, max_w: 123, slowed_ms: 4668 };
+    let new = add(&s.0, Session { id: 5, ..Session::default() }).unwrap();
+    assert_eq!(warm(&s.0, new, heat).unwrap().heat, Some(heat));
+    assert_eq!(load(&s.0).iter().map(|s| (s.id, s.heat)).collect::<Vec<_>>(), [(5, None), (6, Some(heat))]);
 }
 
 /// One line of a comparison: the two values and the change in percent when both are there.

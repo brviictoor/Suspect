@@ -33,7 +33,7 @@ async function open(query) {
   }
   const run = (name, source = text(name)) => vm.runInContext(source, context, { filename: name });
   run('mock.js');
-  for (const name of ['i18n.js', 'options.js', 'locales.js', 'picture.js', 'settings.js', 'native-words.js', 'native-settings.js', 'keys-words.js', 'keys.js', 'share.js', 'import.js', 'tools.js', 'boost-words.js', 'boost.js', 'prepare.js']) run(`../ui/${name}`);
+  for (const name of ['i18n.js', 'options.js', 'locales.js', 'picture.js', 'settings.js', 'native-words.js', 'native-settings.js', 'keys-words.js', 'keys.js', 'share.js', 'import.js', 'tools.js', 'boost-words.js', 'boost.js', 'heat-words.js', 'prepare.js']) run(`../ui/${name}`);
   // The window's own start needs its page; here each part is asked for by itself.
   run('../ui/app.js', `${text('../ui/app.js').split('\nstart().catch(')[0]}\nglobalThis.app = { NATIVE_PAGES, S, PAGES, ORDER, TOML_ONLY, TEXT, OPTION_TEXT, WORD_TEXT, REASON_TEXT, pageOf, pageThere, go, draw, reload, prep, prepareEnded, countTo, playText, playButton, doPlay, initMusic, applyLanguage, errorText, loadView, placeOf, offered, modeSize, dlss5ByItself, dropped, refreshChecks, checkUpdates };`);
   const missing = new Set();
@@ -2268,5 +2268,38 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   assert.equal(none.main.querySelectorAll('.bo-figure').filter((f) => f.textContent === none.words.bo_nodata[1]).length, 2, 'no figure is not a zero');
   // (The page asks again for as long as it is the one in sight.)
   for (const one of [off, w, none]) await one.go('pc');
+}
+
+// The card's heat: that the PC stopped with the game open comes first and is said until it is closed; then what the last session was slowed down.
+{
+  const w = await open('?later&engines=native&heat');
+  const kept = {};
+  w.window.localStorage = { getItem: (k) => kept[k] ?? null, setItem: (k, v) => { kept[k] = v; } };
+  const notice = () => w.main.querySelector('[data-heat]');
+  w.use('en');
+  await w.go('play');
+  assert.equal(notice().getAttribute('data-heat'), 'stop');
+  assert.ok(notice().textContent.includes('91 °C and 120 W') && notice().textContent.includes(w.words.heat_stop_hot[0]));
+  w.S.boot.running = 'suspect';
+  await w.draw();
+  assert.equal(notice(), null, 'nothing of it beside an open game');
+  w.S.boot.running = '';
+  await w.draw();
+  await notice().querySelector('button').fire('click');
+  assert.equal(w.calls.filter(([name]) => name === 'heat_stop_read').length, 1);
+  assert.equal(notice().getAttribute('data-heat'), 'slowed');
+  assert.ok(notice().textContent.includes('for 4.7 s, at up to 79 °C'));
+  await notice().querySelector('button').fire('click');
+  assert.equal(notice(), null);
+  await w.draw();
+  assert.equal(notice(), null, 'closed once, it is not said again');
+  w.S.open = w.S.latestSession.id;
+  await w.go('diag');
+  assert.ok(w.main.textContent.includes('for 4.7 s, at up to 79 °C') && w.main.textContent.includes(w.words.m_heat[0]));
+  assert.deepEqual([...w.missing], []);
+  const cool = await open('?later&engines=native');
+  await cool.go('play');
+  assert.equal(cool.main.querySelector('[data-heat]'), null);
+  for (const lang of Object.keys(w.locales)) for (const key of ['heat_slowed', 'heat_stop', 'heat_stop_hot', 'm_heat', 'm_power']) assert.ok(w.locales[lang][key], `${lang}: no ${key}`);
 }
 console.log(`${rows.length} options on ${new Set(place.values()).size} pages`);

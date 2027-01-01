@@ -59,6 +59,11 @@ pub struct Settings {
     pub apps: BTreeMap<String, String>,
 }
 
+/// The second since 1970 the PC was turned on.
+pub(crate) fn pc_started() -> u64 {
+    pc::sitting().1
+}
+
 impl Default for Settings {
     fn default() -> Settings {
         Settings { mode: OFF.into(), before_play: true, reopen: false, apps: BTreeMap::new() }

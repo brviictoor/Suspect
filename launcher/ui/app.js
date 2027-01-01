@@ -638,6 +638,31 @@ function pcPanel() {
 const stat = (name, text) => h('div', { class: 'stat' }, h('b', null, text), h('span', null, name));
 const realFps = (s) => s.stats?.avg_fps ?? s.summary.real_fps;
 
+/** That the card slowed itself down because of heat in this session. */
+const heatWord = (s) => say('heat_slowed', num(s.heat.slowed_ms / 1000, s.heat.slowed_ms < 10000 ? 1 : 0), s.heat.max_c);
+/** The session whose notice of heat was closed: once is enough for each. */
+const HEAT_READ = 'vs.heat.read';
+
+/** The card's heat: the last reading before the PC stopped with the game open, or that it was slowed down in the last session. */
+function heatNotice(last) {
+  if (gameBusy()) return null;
+  const stop = S.boot.heat_stop;
+  let read = '';
+  try { read = localStorage.getItem(HEAT_READ); } catch { /* it is said again */ }
+  if (!stop && !(last?.hot && read !== String(last.id))) return null;
+  const close = async () => {
+    if (stop) {
+      if ((await attempt('heat_stop_read')) === undefined) return;
+      S.boot.heat_stop = null;
+    } else {
+      try { localStorage.setItem(HEAT_READ, String(last.id)); } catch { last.hot = false; }
+    }
+    await draw();
+  };
+  const text = stop ? [say('heat_stop', when(stop.at), stop.temp_c, stop.watts), stop.slowing && say('heat_stop_hot')].filter(Boolean).join(' ') : heatWord(last);
+  return h('div', { class: 'callout', role: 'status', 'data-heat': stop ? 'stop' : 'slowed' }, h('span', { dir: 'auto' }, text), h('div', { class: 'row-flex', style: 'flex-shrink:0' }, btn(say('close'), close, 'quiet')));
+}
+
 function lastPanel(s) {
   if (!s) return panel(say('last_session'), say('no_session_yet'));
   const p = panel(say('last_session'), `${when(s.id)} · ${say(`end_${s.outcome}`)}`, h('div', { class: 'stats' },
@@ -858,6 +883,7 @@ PAGES.play = async () => {
     vsHome(b,sessions[0],controlsSwitch(controls),h('div',{class:'vs-warnings'},
     // First: the room is little, and this is for who has just arrived.
     homeNotices(),
+    heatNotice(sessions[0]),
     await nativeFilesNotice(),
     !native && classicNotice(nativeOffer() ? btn(say('go_versions'), () => go('versions'), '', { 'data-focus': 'native-versions' }) : null),
     !native && importOffer(),
@@ -2035,6 +2061,7 @@ async function sessionPanel(s) {
   add('world_fps', m.world_fps); add('presented_fps', m.presented_fps); add('low01', s.stats?.low01_fps); add('mean_ms', s.stats?.mean_ms); add('p99_ms', s.stats?.p99_ms);
   add('prep_ms', m.prep_ms); add('gpu_ms', m.gpu_ms); add('gpu_wait_ms', m.gpu_wait_ms); add('draws', m.draws); add('shared', m.shared_peak_mb);
   fact(rows, say('m_hitches'), num(m.hitches_100));
+  if (s.heat) { fact(rows, say('m_heat'), amount(num(s.heat.max_c), ' °C')); fact(rows, say('m_power'), s.heat.max_w > 0 && amount(num(s.heat.max_w), ' W')); }
   let curve = null;
   try { curve = await call('session_curve', { id: s.id }); } catch { /* said below */ }
   const pct = m.vram_budget_mb ? Math.round((100 * m.vram_peak_mb) / m.vram_budget_mb) : 0;
@@ -2045,6 +2072,7 @@ async function sessionPanel(s) {
     panel(`${when(s.id)} · ${s.engine}`, `${say(`end_${s.outcome}`)}${m.device_error ? ` · ${m.device_error}` : ''}`,
       h('div', { class: 'stats m-figures' }, figures),
       m.vram_budget_mb > 0 && h('div', { class: 'm-memory' }, h('div', { class: 'spread note num' }, h('span', null, say('d_memory', num(m.vram_peak_mb), num(m.vram_budget_mb), pct)), stateText({ ok: 'ok', tight: 'warn', over: 'bad' }[s.vram_state] || '', say(`mem_${s.vram_state}`))), h('div', { class: `meter ${s.vram_state}` }, h('i', { style: `width:${Math.min(100, pct)}%` }))),
+      s.hot && h('ul', { class: 'checks' }, h('li', { class: 'warn-c' }, icon('info'), heatWord(s))),
       advice.length > 0 && h('ul', { class: 'checks' }, advice.map((a) => h('li', { class: 'warn-c' }, icon('info'), say(toml() && has(`ad_${a}_later`) ? `ad_${a}_later` : `ad_${a}`)))),
       h('dl', { class: 'facts is-two' }, rows)),
     panel(say('d_curve'), curve?.length ? say('d_curve_note') : say(unmeasured), curve?.length > 1 && chart(curve)),

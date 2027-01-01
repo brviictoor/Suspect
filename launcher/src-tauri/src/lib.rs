@@ -19,6 +19,7 @@ mod frametimes;
 mod fsr4xyz;
 mod optiscaler;
 mod gpu;
+mod heat;
 mod home;
 mod logscan;
 mod mods;
@@ -233,6 +234,8 @@ struct Boot {
     mods: mods::State,
     /// The last session ended in a crash or a lost device.
     last_bad: Option<sessions::Session>,
+    /// The card's last reading before the PC stopped with the game open, until the player has read it.
+    heat_stop: Option<heat::Note>,
     /// When the engine last kept settings it played well with.
     stable: Option<u64>,
     updates_configured: bool,
@@ -352,6 +355,7 @@ fn boot_now(again: bool) -> Answer<Boot> {
         mods: mods::state(&home, chosen.as_ref().map(|c| home.versions().join(&c.tag)).as_deref(), home::local_app_data().ok().as_deref()),
         chosen: chosen.map(|c| c.tag).unwrap_or_default(),
         last_bad: last,
+        heat_stop: heat::stop(&home),
         stable: if toml { settings::stable_since(&home) } else { agree::stable_since(&home) },
         updates_configured: update::configured(),
         update_failed: selfupdate::failed_version(&home.launcher()),
@@ -507,15 +511,29 @@ fn card_ok(pc: &Pc) -> Answer<()> {
 pub(crate) fn run_once(home: &Home, cfg: &Config, extra: &Extra, say: &dyn Fn(Progress)) -> Answer<sessions::Session> {
     let pc = pc(true);
     // A benchmark's sides are versions of Classic; any other start is of the engine chosen.
-    if extra.exe_sha256.is_empty() && native::active(home, cfg, &pc) == native::NATIVE {
-        return native::run(home, cfg, &pc, extra, say);
+    let native = extra.exe_sha256.is_empty() && native::active(home, cfg, &pc) == native::NATIVE;
+    let watch = std::cell::OnceCell::new();
+    // The card is looked at from when the game is there, not through what is made before it.
+    let say = &|p: Progress| {
+        if p.state == "running" {
+            watch.get_or_init(|| pc.card_for(native).and_then(|card| heat::Watch::start(home, card)));
+        }
+        say(p);
+    };
+    let session = if native { native::run(home, cfg, &pc, extra, say) } else { run_classic(home, cfg, &pc, extra, say) };
+    match (session, watch.into_inner().flatten().and_then(heat::Watch::end)) {
+        (Ok(session), Some(heat)) => sessions::warm(home, session, heat),
+        (session, _) => session,
     }
-    card_ok(&pc)?;
-    let start = planned(home, cfg, &pc, extra)?;
+}
+
+fn run_classic(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra, say: &dyn Fn(Progress)) -> Answer<sessions::Session> {
+    card_ok(pc)?;
+    let start = planned(home, cfg, pc, extra)?;
     // Native may still be making pipelines behind its last game: not beside Classic's, on the same card.
     native::stop_later(home);
-    let ended = engine::play(home, cfg, &pc, &start, say)?;
-    sessions::record(home, &start, &ended, &pc, &extra.label)
+    let ended = engine::play(home, cfg, pc, &start, say)?;
+    sessions::record(home, &start, &ended, pc, &extra.label)
 }
 
 /// Plays the next run of a benchmark plan and notes it.
@@ -1166,13 +1184,25 @@ struct SessionView {
     session: sessions::Session,
     advice: Vec<&'static str>,
     vram_state: &'static str,
+    /// The card was slowed down by heat for long enough to say so.
+    hot: bool,
 }
 
 fn session_view(s: sessions::Session) -> SessionView {
     let m = &s.summary;
     let advice = vram::advice(m, vram::guarded(&s.engine, &s.settings), s.engine.starts_with("native-"));
     let vram_state = vram::state(m.vram_peak_mb, m.vram_budget_mb);
-    SessionView { advice, vram_state, session: s }
+    SessionView { advice, vram_state, hot: s.heat.is_some_and(|h| h.slowed()), session: s }
+}
+
+/// The player has read what was said of the PC that stopped.
+#[tauri::command]
+async fn heat_stop_read() -> Answer<()> {
+    off(|| {
+        heat::forget(&Home::find()?);
+        Ok(())
+    })
+    .await
 }
 
 /// Newest first.
@@ -2104,6 +2134,7 @@ pub fn run() {
             virage_export,
             virage_report,
             session_list,
+            heat_stop_read,
             session_curve,
             session_compare,
             session_forget,

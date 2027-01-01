@@ -1,0 +1,85 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* This fork's color: violet where the original is blue, so that its window is told from the official one at a glance.
+   Only colors, over those of tokens.css, each the original's through the change the crystal S has in crystal.js (HUE).
+   Amber and red stay. What is right is green, for violet is the color of what is chosen. */
+:root{
+  --ink:#030207;
+  --night:#130d27;
+  --crystal:#281a52;
+  --ice:#cab0ff;
+  --white:#faf8ff;
+  --text-2:#cec7e4;
+  --text-3:#9189ac;
+  --text-on-light:#100a25;
+  --title-fill:linear-gradient(172deg,#fff 37%,#cabfed 82%,#9e90c9);
+  --bg-shade:linear-gradient(180deg,#030107aa,transparent 19%,transparent 73%,#03010896);
+  --beam:radial-gradient(ellipse 50% 1px at 50% 50%,#e3d9ff99,transparent 90%),radial-gradient(ellipse 43% 5% at 50% 50%,#794fff4f,transparent 90%),radial-gradient(ellipse 37% 26% at 50% 50%,#38247a36,transparent);
+  --glass-tint:rgb(19 13 39/.62);
+  --glass-tint-rail:rgb(19 13 39/.74);
+  --glass-tint-over:rgb(14 9 30/.84);
+  --glass-sheen:linear-gradient(145deg,#e4ddff15,transparent 74%,#d9cfff19);
+  --glass-border:#e8e2ff50;
+  --glass-depth:inset 0 1px 4px #e7deff38,inset 0 -2px 8px #b8a4ff30,0 8px 34px #0003;
+  --glass-depth-over:inset 0 1px 5px #f6f2ff40,inset 0 -2px 15px #b8a4ff25,0 17px 72px #030109b0;
+  --spec:#e1d9ff23;
+  --edge-hi:#faf8ff;
+  --edge-ice:#cab0ff9c;
+  --edge-ice-soft:#cab0ff38;
+  --edge-end:#f3f0ffc7;
+  --scrim:#030109b8;
+  --scrim-light:#03010966;
+  --line:#e1d8ff45;
+  --line-soft:rgb(208 197 247/.16);
+  --line-strong:#ece7ff7a;
+  --hover:#e6dfff16;
+  --hover-strong:#eee9ff24;
+  --pressed:#e6dfff2e;
+  --accent-glow:#a07cff;
+  --led-shadow:0 0 12px #a07cff,inset 0 0 3px #fff;
+  --switch-off:#ddd9ec55;
+  --switch-on:linear-gradient(180deg,#dbc9ff,#cab0ff 55%,#b295f3);
+  --switch-on-shadow:inset 0 0 0 1px #f4eeffb0,0 0 18px #cab0ff55;
+  --thumb:#faf8ff;
+  --thumb-shadow:0 1px 2px #190c3c99,0 2px 6px #190c3c66;
+  --nav-tile:linear-gradient(140deg,#ede8ff5c,#ffffff14 65%,#cab0ff38);
+  --nav-tile-shadow:inset 0 0 0 1px #faf8ff66,inset 0 1px 8px #faf8ff55,0 2px 10px #0004,0 0 22px #cab0ff26;
+  --pill:linear-gradient(170deg,#f7f4ff55,#f8f6ff23 65%,#d8cffa4f);
+  --pill-border:#f3f0ff94;
+  --pill-shadow:inset 0 1px 5px #ffffff52,inset 0 -2px 8px #f6f3ff22,0 2px 8px #0003;
+  --track:#ddd9ec33;
+  --fill:linear-gradient(90deg,#faf8ff,#cab0ff);
+  --fill-glow:0 0 12px #a07cff66;
+  --silver-play:linear-gradient(175deg,#fff,#f0eef7 50%,#c9c4dd);
+  --silver-play-shadow:inset 0 1px 2px #fff,inset 0 -3px 8px #fff,0 4px 22px #0005,0 6px 40px #e1d8ff29;
+  --silver-primary:linear-gradient(168deg,#fff 15%,#d9d1f3);
+  --silver-primary-shadow:0 1px 12px #9273ff25,inset 0 0 7px #fff;
+  --silver-seg:linear-gradient(176deg,#fff,#c5c1d5);
+  --silver-hover-shadow:inset 0 0 15px #ffffff50,0 0 32px #9172ff57;
+  --seg-rail:#efe9ff12;
+  --link-rule:#ada0d588;
+  --ok:#8fe0b0;
+}
+:root.is-opaque{
+  --glass-tint:linear-gradient(145deg,#1e153c,#0f0a20);
+  --glass-tint-rail:linear-gradient(145deg,#1e153c,#0f0a20);
+  --glass-tint-over:linear-gradient(145deg,#1b1236,#0c081b);
+  --scrim:#030109d9;
+}
+:root.is-contrast{
+  --glass-tint:#030207;
+  --glass-tint-rail:#030207;
+  --glass-tint-over:#030207;
+  --glass-border:#faf8ff;
+  --scrim:#030109f2;
+  --line:#f3f0ff96;
+  --line-soft:#f3f0ff66;
+  --line-strong:#faf8ff;
+  --text-2:#faf8ff;
+  --text-3:#cec7e4;
+  --switch-off:#251e40;
+  --switch-off-shadow:inset 0 0 0 2px #cec7e4;
+  --pill-border:#faf8ff;
+  --title-fill:linear-gradient(#faf8ff,#faf8ff);
+  --ok:#a9f0c6;
+}
+.fog{background:radial-gradient(ellipse 42% 52% at var(--fog-x,33.6%) var(--fog-y,51.4%),var(--fog-core) 0%,var(--night) 50%,#070510 80%,transparent),var(--ink)}

@@ -4,7 +4,7 @@
 // library, no module, no worker, nothing evaluated: a classic script that leaves `window.SuspectCrystal`.
 //
 //   const crystal = SuspectCrystal.mount(element, { pose: 'home', engine: 'native', quality: 'full' });
-//   await crystal.intro();                           // black, dust, the flash, the S; crystal.skip() ends it at once
+//   await crystal.intro();                           // out of the light, the S closes; crystal.skip() ends it at once
 //   crystal.setPose('panel', { duration: 700 });     // or { x, y, scale, depth, yaw, pitch, sway }, whichever of them
 //   crystal.setEngine('classic');
 //   const start = crystal.play();                    // the S opens as the game gets ready
@@ -35,19 +35,21 @@
   const X = 0, Y = 1, SCALE = 2, DEPTH = 3, YAW = 4, PITCH = 5, SWAY = 6, POSE = 7, OPEN = 7, ZOOM = 8, SPIN = 9, SHOW = 10,
     BEAM = 11, DUST = 12, BIRTH = 13, FOG = 14, PULSE = 15, ENGINE = 16, MX = 17, MY = 18, COUNT = 19;
   const FIELDS = ['x', 'y', 'scale', 'depth', 'yaw', 'pitch', 'sway'];
-  // The intro: seconds, what, where to, how fast (the spring's frequency). PULSE is the flash and X the way home.
+  // The intro is the way into the game (`play`) walked backwards: out of the light through the gap of the S, its halves close
+  // behind, and it goes home. Seconds, what, where to, how fast (the spring's frequency). PULSE is a flash as strong as its
+  // third number says, and X the way home.
   const INTRO = [
+    0, PULSE, .42, 0,
+    0, BEAM, 1, 9,
     0, DUST, 1, 9,
-    .2, BIRTH, 0, 5.5,
-    .2, FOG, 1, 3.5,
-    .62, BEAM, 1, 12,
-    .62, PULSE, 0, 0,
-    .74, SHOW, 1, 8,
-    .74, SPIN, 0, 5,
-    .95, ZOOM, 1, 5,
-    1.12, X, 0, 7
+    .06, OPEN, 0, 4.3,
+    .06, SPIN, 0, 3.6,
+    .06, BIRTH, 0, 4.3,
+    .1, FOG, 1, 4,
+    .92, PULSE, .16, 0,
+    .98, X, 0, 7
   ];
-  const INTRO_END = 1.85;
+  const INTRO_END = 1.65;
 
   const clamp = x => Math.max(0, Math.min(1, x));
   const smooth = (x, min, max) => (x = clamp((x - min) / (max - min)), x * x * (3 - 2 * x));
@@ -127,6 +129,10 @@
     return [new Float32Array(points.concat(lines)), 3600, lines.length / 7];
   }
 
+  // This fork's color: the blues of the scene turned to violet, white left white (fork-theme.css is made with the same numbers).
+  const HUE = `
+    vec3 hue(vec3 c) { return max(mat3(.379,.675,0.,.523,.371,0.,.098,-.046,1.)*c,0.); }
+  `;
   const S_VERTEX = `
     attribute vec3 position, normal;
     uniform mat3 rotation;
@@ -160,6 +166,7 @@
     uniform vec3 tone; // Opacity; 0 for Native, 1 for Classic; how strong the beam is.
     uniform vec2 lamps; // How far the two lamps go after the S as it turns.
     varying vec3 P,N;
+    ${HUE}
     // A light thinner than a pixel, where the glass bends fast, is drawn a pixel wide and as much fainter: left as it
     // is, the pixels that miss it cut the edge of the S into dots.
     #ifdef GL_OES_standard_derivatives
@@ -212,7 +219,7 @@
       c=smoothstep(vec3(.015),vec3(.96),c);
       // Classic: the same glass under a paler, steelier light.
       c=mix(c,vec3(dot(c,vec3(.25,.6,.15)))*vec3(.91,.97,1.06),.2*tone.y);
-      gl_FragColor=vec4(c*tone.x,1.);
+      gl_FragColor=vec4(hue(c)*tone.x,1.);
     }
   `;
   // Everything of the cover that was not the S, screened over it: the haze (a CSS gradient there), the glows of the
@@ -227,6 +234,7 @@
     uniform vec4 beam;  // Its unit in pixels, the unit once grown, its strength, the brightness of its core.
     uniform vec4 haze;  // The radii of the haze in pixels, its opacity, the opacity of the glows.
     uniform vec4 extra; // The travelling glint's offset in pixels, the flash, 0 for Native and 1 for Classic, the room's light.
+    ${HUE}
     // The falloff of the canvas gradient: 1, .68 at .21, .21 at .54, 0 at 1.
     float glow(vec2 d,vec2 r) {
       float q=length(d/r);
@@ -264,7 +272,7 @@
       float u=length(d/(vec2(1.1*(.35+extra.y),.1*(.08+extra.y))*L));
       vec4 p1=vec4(.725,.859,1.,1.), p2=vec4(.0724,.1308,.2053,.267);
       vec4 p=u<.22?mix(vec4(.988,1.,1.,1.),p1,u/.22):u<.57?mix(p1,p2,(u-.22)/.35):p2*max(0.,1.-(u-.57)/.43);
-      vec3 o=1.-(1.-c)*(1.-g)*(1.-p.rgb*min(1.,extra.y*.97));
+      vec3 o=hue(1.-(1.-c)*(1.-g)*(1.-p.rgb*min(1.,extra.y*.97)));
       o+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5)/255.;
       gl_FragColor=vec4(o,1.);
     }
@@ -301,13 +309,14 @@
     precision highp float;
     uniform vec3 look;
     varying float alpha;
+    ${HUE}
     void main() {
-      if(look.z>.5) { gl_FragColor=vec4(vec3(.612,.776,1.)*alpha,1.); return; }
+      if(look.z>.5) { gl_FragColor=vec4(hue(vec3(.612,.776,1.))*alpha,1.); return; }
       // The star of the cover: white, #d7efff at .2, #96c7ff at .36, #5295fb at .54, gone at 1.
       float r=length(gl_PointCoord-.5)*2.;
       vec4 a=vec4(.843,.937,1.,1.), b=vec4(.588,.78,1.,.604), c=vec4(.322,.584,.984,.224);
       vec4 s=r<.2?mix(vec4(1.),a,r/.2):r<.36?mix(a,b,(r-.2)/.16):r<.54?mix(b,c,(r-.36)/.18):mix(c,vec4(.188,.424,.914,0.),min(1.,(r-.54)/.46));
-      gl_FragColor=vec4(s.rgb*s.a*alpha,1.);
+      gl_FragColor=vec4(hue(s.rgb)*s.a*alpha,1.);
     }
   `;
 
@@ -597,6 +606,7 @@
     /** The still picture, for when WebGL is not there. */
     function plate(on) {
       root.style.backgroundImage = on ? `url("${new URL('crystal/plate.webp', HERE).href}")` : '';
+      root.style.filter = on ? 'hue-rotate(30deg)' : '';
       canvas.style.visibility = on ? 'hidden' : '';
     }
     function aim(i, to, speed) {
@@ -653,7 +663,7 @@
         clock += dt;
         while (step < INTRO.length && clock >= INTRO[step]) {
           const i = INTRO[step + 1];
-          if (i === PULSE) flash(.55);
+          if (i === PULSE) flash(INTRO[step + 2]);
           else if (i === X) { if (!claimed) travel(dest, INTRO[step + 3]); }
           else aim(i, INTRO[step + 2], INTRO[step + 3]);
           step += 4;
@@ -775,8 +785,8 @@
         wake();
       },
       /**
-       * The opening sequence, under two seconds: black, the dust, it gathers, the flash, the S, the camera comes
-       * closer, the S goes to the pose last asked. The promise is kept when it is over, however it ended, and within
+       * The opening sequence, under two seconds: black, a light, the camera comes back out of it between the halves of
+       * the S, they close, the S goes to the pose last asked. The promise is kept when it is over, however it ended, and within
        * 2.6 seconds even if the window was not shown.
        */
       intro() {
@@ -788,8 +798,8 @@
         dest.set(goal.subarray(0, POSE));
         phase = 'intro'; clock = 0; step = 0; claimed = false;
         FIELDS.forEach((name, i) => { cur[i] = goal[i] = POSES.center[name]; vel[i] = 0; });
-        cur[SHOW] = goal[SHOW] = cur[BEAM] = goal[BEAM] = cur[DUST] = goal[DUST] = cur[FOG] = goal[FOG] = 0;
-        cur[BIRTH] = goal[BIRTH] = 1.5; cur[SPIN] = goal[SPIN] = 1.12; cur[ZOOM] = goal[ZOOM] = .8;
+        cur[BEAM] = goal[BEAM] = cur[DUST] = goal[DUST] = cur[FOG] = goal[FOG] = 0;
+        cur[OPEN] = goal[OPEN] = .96; cur[BIRTH] = goal[BIRTH] = .5; cur[SPIN] = goal[SPIN] = .3;
         cur[PULSE] = goal[PULSE] = vel[PULSE] = 0;
         last = 0;
         promise(2600);

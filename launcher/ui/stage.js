@@ -115,9 +115,9 @@
     addEventListener('pointerdown', skip, true);
     addEventListener('keydown', skip, true);
     addEventListener('wheel', skip, { capture: true, passive: true });
-    // The glass comes in, piece by piece, as the S reaches its place (the design's step 8, at 1500 ms); all of it
+    // The glass comes in, piece by piece, as the S reaches its place; all of it
     // answers when the sequence is over, or skipped.
-    const glass = setTimeout(() => root.classList.add('is-intro-out'), 1500);
+    const glass = setTimeout(() => root.classList.add('is-intro-out'), 1250);
     scene.intro().then(() => { clearTimeout(glass); root.classList.add('is-intro-out'); end(); });
   }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Pictures of the window, to look at: `node ui-preview/shots.mjs --out <folder> [--set pages,sizes,langs,modes,texts,intro,play,measure,place]
-// [--only <regex of names>] [--port 4310]`. The window's files are served by serve.mjs with mock.js for the backend, and
+// [--only <regex of names>] [--port 4310] [--lang pt]`. The window's files are served by serve.mjs with mock.js for the backend, and
 // drawn by a headless Edge with the PC's own GPU (the scene of the S is WebGL). Nothing is shown on any screen, and only
 // the two processes started here are stopped. Never shipped.
 import { spawn, execFileSync } from 'node:child_process';
@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 
 const arg = (name, or) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? or : process.argv[i + 1]; };
 const OUT = arg('out', join(tmpdir(), 'suspect-shots'));
+const LANG = arg('lang', 'es');
 const SETS = arg('set', 'pages,sizes,langs,modes,intro,play').split(',');
 const ONLY = new RegExp(arg('only', '.'));
 const PORT = Number(arg('port', 4310)), CDP = PORT + 5100;
@@ -118,7 +119,7 @@ try {
   if (SETS.includes('pages')) {
     for (const [engine, query] of [['native', NATIVE], ['classic', CLASSIC]]) {
       await t.size(1585, 992);
-      await t.open(`lang=es&${query}&version=3.0.0`);
+      await t.open(`lang=${LANG}&${query}&version=3.0.0`);
       await watch(t);
       const names = [];
       for (const page of PAGES) {
@@ -532,9 +533,9 @@ try {
   if (SETS.includes('intro')) {
     const names = [];
     await t.size(1585, 992);
-    await t.open(`lang=es&${NATIVE}&version=3.0.0&intro`, { ready: false });
+    await t.open(`lang=${LANG}&${NATIVE}&version=3.0.0&intro`, { ready: false });
     const from = Date.now();
-    for (const ms of [250, 600, 900, 1200, 1500, 1800, 2200, 3000]) {
+    for (const ms of [250, 450, 650, 850, 1050, 1300, 1600, 2400]) {
       await sleep(Math.max(0, ms - (Date.now() - from)));
       const name = `intro-${String(ms).padStart(4, '0')}`;
       await t.shot(name);

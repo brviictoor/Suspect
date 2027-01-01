@@ -150,12 +150,14 @@
   // SUSPECT NATIVE to fetch, the first one or a newer one (?slow: its download takes four seconds, to look at it);
   // ?amd: SUSPECT NATIVE's card is AMD's; ?norebar, ?olddriver: what it warns of and goes on with; ?rebar=<code>: what else it says of
   // Resizable BAR (rebar, rebar_unoffered, rebar_none, rebar_unknown); ?gtx16: Classic's card has no ray tracing for it;
-  // ?nativesaves: Classic has saved games and SUSPECT NATIVE none yet.
+  // ?nativesaves: Classic has saved games and SUSPECT NATIVE none yet;
+  // ?sources=<both|get|none>: the player's own SUSPECT NATIVE beside the official one: here, to download, or not there yet.
   let active = q.get('engines') === 'native' ? 'native' : 'classic';
   const nativeFiles = { dlss: q.has('nativefiles') || q.has('nvfiles'), fsr: q.has('nativefiles'), xess: q.has('nativefiles'), model: q.has('nativefiles') };
   const nativeHas = { no: q.get('nativeno'), offered: q.has('offered'), version: q.get('nativeversion') || (q.has('offered') ? '1.0.0' : '3.1.0'), saves: q.has('nativesaves') };
+  const nativeFrom = { active: 'official', official: { version: 'v3.3.0', tag: '', size: 0 }, own: { both: { version: 'v3.3.0-0.0.1', tag: '', size: 0 }, get: { version: '', tag: 'v3.3.0-0.0.1', size: 48349184 } }[q.get('sources')] || { version: '', tag: '', size: 0 } };
   const engineInfo = (version, no, gpu, offered = false) => ({ installed: no !== 'no_engine', version: no === 'no_engine' ? '' : version, verdict: no || 'ok', gpu: (no === 'no_engine' ? gpu : no) || 'ok', offered });
-  const engines = () => (q.has('engines') ? { active, native: { ...engineInfo(nativeHas.version, nativeHas.no, q.get('nativegpu'), nativeHas.offered || q.has('nativeold')), old: q.has('nativeold') }, classic: engineInfo(q.get('engineold') || '3.1.0', q.get('classicno')) } : null);
+  const engines = () => (q.has('engines') ? { active, native: { ...engineInfo(nativeHas.version, nativeHas.no, q.get('nativegpu'), nativeHas.offered || q.has('nativeold')), old: q.has('nativeold') }, classic: engineInfo(q.get('engineold') || '3.1.0', q.get('classicno')), ...(q.has('sources') ? { sources: structuredClone(nativeFrom) } : {}) } : null);
   const nativeCard = (card = boot().pc.card) => (q.has('amd') ? { name: 'AMD Radeon RX 7800 XT', maker: 'amd', vram_mb: 16310, budget_mb: 15400, driver: q.has('olddriver') ? '25.5.1' : '25.9.1', arch_name: 'RDNA 3' } : { ...card, maker: 'nvidia' });
   // The list before playing is the engine's in use: SUSPECT NATIVE's has its card of any maker and none of Classic's files.
   const nativeChecks = () => [[nativeHas.no && nativeHas.no !== 'no_engine' ? nativeHas.no : 'gpu', nativeHas.no && nativeHas.no !== 'no_engine' ? 'block' : 'ok', nativeCard().name], ...gtx16.map(Object.values), ['folder', 'ok', ''], ['prepared', 'ok', ''], ['disk', 'ok', '212'], ['ram', 'warn', '5'],
@@ -286,6 +288,20 @@
     native_keys: () => nativeKeys(), native_keys_change: keysChange, native_keys_undo: () => { [keysNow, keysBefore] = [keysBefore, keysNow]; return nativeKeys(); },
     // ?nativefiles: NVIDIA's, AMD's and Intel's files for SUSPECT NATIVE are there.
     native_files: () => (q.has('engines') ? { ...nativeFiles } : null), native_fetch: ({ what }) => { nativeFiles[what] = true; return { ...nativeFiles }; },
+    native_source: ({ source }) => {
+      const to = nativeFrom[source];
+      if (!to.version && !to.tag) throw 'no_release';
+      Object.assign(to, { version: to.version || to.tag, tag: '', size: 0 });
+      Object.assign(nativeFrom, { active: source });
+      Object.assign(nativeHas, { version: to.version });
+      return engines();
+    },
+    native_add: ({ path }) => {
+      if (!path.endsWith('suspect-native.exe')) throw 'native:not_native';
+      Object.assign(nativeFrom, { active: 'own', own: { version: 'v3.3.0-local', tag: '', size: 0 } });
+      Object.assign(nativeHas, { version: 'v3.3.0-local' });
+      return engines();
+    },
     native_update: async () => {
       if (!nativeHas.offered) throw 'no_release';
       window.say_?.download?.({ what: 'native', done: 24000000, total: 61000000 });

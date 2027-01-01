@@ -41,6 +41,7 @@ mod startup;
 mod sessions;
 mod settings;
 mod shortcut;
+mod sources;
 mod storage;
 mod toml_start;
 mod tools;
@@ -73,6 +74,8 @@ type Answer<T> = Result<T, String>;
 static PC: Mutex<Option<Pc>> = Mutex::new(None);
 /// The last manifest that passed every check, in this run of the launcher.
 static MANIFEST: Mutex<Option<update::Manifest>> = Mutex::new(None);
+/// The same of the fork this launcher is from.
+static FORK_LIST: Mutex<Option<update::Manifest>> = Mutex::new(None);
 static UPDATE_ACTION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn held<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -721,7 +724,8 @@ async fn shortcut_remove(app: AppHandle) -> Answer<ShortcutDone> {
 /// The two engines for the window, with whether a release of Native is there to install.
 fn engines_of(home: &Home, cfg: &Config) -> native::Engines {
     let mut e = native::engines(home, cfg, &pc(false));
-    e.native.offered = native_offered(home, component::checked_manifest(home).ok().as_ref()).is_some();
+    e.native.offered = native_offered(home, sources::active(home)).is_some();
+    e.sources = sources::view(home, |source| native_offered(home, source));
     e
 }
 
@@ -1333,6 +1337,8 @@ struct UpdateView {
     native_newer: bool,
     /// By tag, the engines of which it is known whether they go on with the player's shaders.
     shaders: std::collections::BTreeMap<String, bool>,
+    /// Why one of the two lists could not be read, while the other could; empty: nothing to say.
+    trouble: String,
 }
 
 /// `known`: the list asked for before will do while it counts. After an install it says what else is newer, also when the
@@ -1342,24 +1348,50 @@ async fn update_check(known: bool) -> Answer<UpdateView> {
     let _operation = UPDATE_ACTION.try_lock().map_err(|_| "busy")?;
     let home = Home::find()?;
     let cfg = Config::load(&home);
-    let mut manifest = match component::checked_manifest(&home) {
-        Ok(m) if known => m,
+    let official = match component::checked_manifest(&home) {
+        Ok(m) if known => Ok(m),
         _ => {
             *held(&MANIFEST) = None;
-            update::fetch(&home, &cfg.channel).await?
+            update::fetch(&home, &cfg.channel).await
         }
     };
+    let fork = match component::checked_fork(&home) {
+        Ok(m) if known => Ok(m),
+        _ => {
+            *held(&FORK_LIST) = None;
+            update::fetch_fork(&home).await
+        }
+    };
+    *held(&MANIFEST) = official.clone().ok();
+    *held(&FORK_LIST) = fork.clone().ok();
+    let (mut manifest, trouble) = both_lists(official, fork, &cfg.channel)?;
     let launcher_newer = manifest.launcher.as_ref().is_some_and(|l| engine::version_key(&l.version) > engine::version_key(VERSION));
     let chosen = engine::chosen(&home, &cfg);
     let engine_tag = update::offered(&manifest, chosen.as_ref(), update::own_engine().as_ref()).map(|r| r.tag.clone());
     let cache = cachesize::toml_cache_in(&home.root);
     let shaders = manifest.engines.iter().filter(|_| chosen.is_some()).filter_map(|r| Some((r.tag.clone(), update::keeps_shaders(r, &cache)?))).collect();
-    *held(&MANIFEST) = Some(manifest.clone());
     // The window names the one that would be fetched: the launcher's own while the list is behind it.
-    let native = native_offered(&home, Some(&manifest));
+    let native = native_offered(&home, sources::active(&home));
     let native_newer = native.is_some();
     manifest.native = native.or(manifest.native);
-    Ok(UpdateView { manifest, launcher_newer, engine_newer: engine_tag.is_some(), engine_tag, native_newer, shaders })
+    Ok(UpdateView { manifest, launcher_newer, engine_newer: engine_tag.is_some(), engine_tag, native_newer, shaders, trouble })
+}
+
+/// One list for the window out of the two: the engines and news are the official one's, and the launcher is the fork's
+/// alone (the official launcher has neither the fork's changes nor its key). With one of them unread the other still
+/// counts, and why goes beside it. A fork without a release yet is no trouble.
+fn both_lists(official: Answer<update::Manifest>, fork: Answer<update::Manifest>, channel: &str) -> Answer<(update::Manifest, String)> {
+    let (fork, unread) = match fork {
+        Ok(m) => (Some(m), String::new()),
+        Err(why) if why == "channel_unpublished" => (None, String::new()),
+        Err(why) => (None, why),
+    };
+    let (official, trouble) = match official {
+        Ok(m) => (m, unread),
+        Err(why) if fork.is_none() => return Err(why),
+        Err(why) => (update::Manifest { channel: if channel == "experimental" { channel } else { "stable" }.into(), ..update::Manifest::default() }, why),
+    };
+    Ok((update::Manifest { launcher: fork.and_then(|m| m.launcher), ..official }, trouble))
 }
 
 #[tauri::command]
@@ -1529,9 +1561,15 @@ fn cancel_download() {
     update::cancel();
 }
 
-/// The program of Suspect Native to fetch ([`native::offer`]).
-fn native_offered(home: &Home, manifest: Option<&update::Manifest>) -> Option<update::Release> {
-    native::offer(manifest.and_then(|m| m.native.clone()), update::own_native(), native::installed(home).as_ref())
+/// The list that names the Native of `source`, while it counts.
+fn native_list(home: &Home, source: &str) -> Option<update::Manifest> {
+    if source == sources::OWN { component::checked_fork(home) } else { component::checked_manifest(home) }.ok()
+}
+
+/// The program of Suspect Native to fetch of `source`, over the one of that source here ([`native::offer`]).
+fn native_offered(home: &Home, source: &str) -> Option<update::Release> {
+    let pinned = if source == sources::OWN { None } else { update::own_native() };
+    native::offer(native_list(home, source).and_then(|m| m.native), pinned, sources::have(home, source).as_ref())
 }
 
 /// Installs or updates Suspect Native by itself: Classic, the saved games and what Native made before stay as they are.
@@ -1539,9 +1577,46 @@ fn native_offered(home: &Home, manifest: Option<&update::Manifest>) -> Option<up
 async fn native_update(app: AppHandle) -> Answer<native::Engines> {
     let _operation = UPDATE_ACTION.try_lock().map_err(|_| "busy")?;
     let home = Home::find()?;
+    let source = sources::active(&home);
+    native_get(app, home, source).await
+}
+
+/// Which Native plays: the official one or the fork's. The one that is here already is only put in use; otherwise its
+/// release is fetched. The other stays on this PC.
+#[tauri::command]
+async fn native_source(app: AppHandle, source: String) -> Answer<native::Engines> {
+    let _operation = UPDATE_ACTION.try_lock().map_err(|_| "busy")?;
+    let source = sources::named(&source).ok_or("no_release")?;
+    let home = Home::find()?;
+    let here = home.clone();
+    let there = off(move || {
+        let _guard = component::reserve(&here)?;
+        Ok(sources::swap(&here, source)?.then(|| engines_of(&here, &Config::load(&here))))
+    }).await?;
+    match there {
+        Some(engines) => Ok(engines),
+        None => native_get(app, home, source).await,
+    }
+}
+
+/// A Suspect Native the player compiled, from its file: it says itself which version it is.
+#[tauri::command]
+async fn native_add(path: String) -> Answer<native::Engines> {
+    let _operation = UPDATE_ACTION.try_lock().map_err(|_| "busy")?;
+    off(move || {
+        let home = Home::find()?;
+        let _guard = component::reserve(&home)?;
+        let file = Path::new(&path);
+        let version = sources::version_in(file).ok_or("native:not_native")?;
+        native::install_of(&home, file, &version, sources::of_file(file)?)?;
+        Ok(engines_of(&home, &Config::load(&home)))
+    }).await
+}
+
+async fn native_get(app: AppHandle, home: Home, source: &'static str) -> Answer<native::Engines> {
     let guard = component::reserve(&home)?;
-    let m = component::checked_manifest(&home).ok();
-    let r = native_offered(&home, m.as_ref()).ok_or("no_release")?;
+    let m = native_list(&home, source);
+    let r = native_offered(&home, source).ok_or("no_release")?;
     if !r.min_launcher.is_empty() && engine::version_key(&r.min_launcher) > engine::version_key(VERSION) {
         return Err("launcher_old".into());
     }
@@ -1552,9 +1627,9 @@ async fn native_update(app: AppHandle) -> Answer<native::Engines> {
         let _guard = guard;
         component::idle()?;
         if let Some(m) = m.as_ref().filter(|m| m.native.is_some()) {
-            update::current(&home, m, &Config::load(&home).channel)?;
+            if source == sources::OWN { update::current_fork(&home, m) } else { update::current(&home, m, &Config::load(&home).channel) }?;
         }
-        native::install(&home, &file, &r.tag)?;
+        native::install_of(&home, &file, &r.tag, source)?;
         let _ = std::fs::remove_file(&file);
         Ok(engines_of(&home, &Config::load(&home)))
     })
@@ -1566,7 +1641,8 @@ async fn launcher_update(app: AppHandle) -> Answer<()> {
     let _operation = UPDATE_ACTION.try_lock().map_err(|_| "busy")?;
     let home = Home::find()?;
     let guard = component::reserve(&home)?;
-    let m = component::checked_manifest(&home)?;
+    // (The fork's: the official launcher would take the place of this one.)
+    let m = component::checked_fork(&home)?;
     let r = m.launcher.clone().ok_or("no_release")?;
     if engine::version_key(&r.version) <= engine::version_key(VERSION) {
         return Err("no_release".into());
@@ -1574,7 +1650,7 @@ async fn launcher_update(app: AppHandle) -> Answer<()> {
     let file = update::download(&home, &r, &teller(app.clone(), "launcher".into())).await?;
     off(move || {
         let _guard = guard;
-        update::current(&home, &m, &Config::load(&home).channel)?;
+        update::current_fork(&home, &m)?;
         component::replace_launcher(&home, &r, &file)
     }).await?;
     app.exit(0);
@@ -2087,6 +2163,8 @@ pub fn run() {
             native_files,
             native_fetch,
             native_update,
+            native_source,
+            native_add,
             native_play_now,
             play,
             stable_restore,

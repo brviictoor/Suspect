@@ -33,7 +33,7 @@ async function open(query) {
   }
   const run = (name, source = text(name)) => vm.runInContext(source, context, { filename: name });
   run('mock.js');
-  for (const name of ['i18n.js', 'options.js', 'locales.js', 'picture.js', 'settings.js', 'native-words.js', 'native-settings.js', 'keys-words.js', 'keys.js', 'share.js', 'import.js', 'tools.js', 'boost-words.js', 'boost.js', 'heat-words.js', 'prepare.js']) run(`../ui/${name}`);
+  for (const name of ['i18n.js', 'options.js', 'locales.js', 'picture.js', 'settings.js', 'native-words.js', 'native-settings.js', 'keys-words.js', 'keys.js', 'share.js', 'import.js', 'tools.js', 'boost-words.js', 'boost.js', 'heat-words.js', 'sources-words.js', 'prepare.js']) run(`../ui/${name}`);
   // The window's own start needs its page; here each part is asked for by itself.
   run('../ui/app.js', `${text('../ui/app.js').split('\nstart().catch(')[0]}\nglobalThis.app = { NATIVE_PAGES, S, PAGES, ORDER, TOML_ONLY, TEXT, OPTION_TEXT, WORD_TEXT, REASON_TEXT, pageOf, pageThere, go, draw, reload, prep, prepareEnded, countTo, playText, playButton, doPlay, initMusic, applyLanguage, errorText, loadView, placeOf, offered, modeSize, dlss5ByItself, dropped, refreshChecks, checkUpdates };`);
   const missing = new Set();
@@ -2039,6 +2039,48 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   await same.checkUpdates(true);
   await same.go('play');
   assert.ok(same.main.textContent.includes(same.words.v_news_both[0].split('{0}')[0]) && !same.main.textContent.includes(same.words.v_news_native[0].split('{0}')[0]));
+
+  // Which SUSPECT NATIVE plays: the official one or the player's own, in Versions. A program that knows one alone has no such row.
+  const sourceOf = (w, k) => w.main.querySelector(`[data-source=${k}]`), sentOf = (w, name) => [...w.calls].filter((c) => c[0] === name).map((c) => c[1]);
+  const pressedOf = (w) => ['official', 'own'].filter((k) => sourceOf(w, k).getAttribute('aria-pressed') === 'true');
+  for (const query of ['?engines=native', '?engines&sources=both&nativeno=no_engine', '?engines&sources=both&nativeno=sm_old', '?engines&sources=both&nativeold']) {
+    const w = await open(query);
+    await w.go('versions');
+    assert.ok(!sourceOf(w, 'own'), query);
+  }
+  const both = await open('?engines=native&sources=both');
+  both.use('en');
+  await both.go('versions');
+  assert.deepEqual(pressedOf(both), ['official']);
+  assert.ok(['v3.3.0', 'v3.3.0-0.0.1', both.words.ns_sub[0]].every((t) => both.main.textContent.includes(t)));
+  await sourceOf(both, 'official').fire('click');
+  assert.deepEqual(sentOf(both, 'native_source'), [], 'the one in use is not asked for again');
+  await sourceOf(both, 'own').fire('click');
+  assert.deepEqual(sentOf(both, 'native_source').map((a) => a.source), ['own']);
+  assert.ok(pressedOf(both)[0] === 'own' && both.S.engines.native.version === 'v3.3.0-0.0.1');
+  await sourceOf(both, 'official').fire('click');
+  assert.deepEqual(pressedOf(both), ['official']);
+  // One to download says how much it is before it is chosen.
+  const toGet = await open('?engines=native&sources=get');
+  toGet.use('en');
+  await toGet.go('versions');
+  assert.match(toGet.main.textContent, /v3\.3\.0-0\.0\.1,\s46\.1\sMB to download/);
+  assert.ok(!sourceOf(toGet, 'own').disabled);
+  // None yet: it cannot be chosen, why is said, and its program is added from a file. Another program is refused.
+  const none = await open('?engines=native&sources=none');
+  none.use('en');
+  await none.go('versions');
+  const addIt = () => none.main.querySelector('[data-action=native_add]');
+  assert.ok(sourceOf(none, 'own').disabled && sourceOf(none, 'own').getAttribute('title') === none.words.ns_none[0]);
+  none.dialog.open = async () => null;
+  await addIt().fire('click');
+  assert.deepEqual(sentOf(none, 'native_add'), [], 'no file, nothing asked');
+  none.dialog.open = async () => 'D:\\other.exe';
+  await addIt().fire('click');
+  assert.ok(none.main.textContent.includes(none.words.eng_fail_not_native[0]) && pressedOf(none)[0] === 'official');
+  none.dialog.open = async () => 'D:\\suspect-native.exe';
+  await addIt().fire('click');
+  assert.ok(pressedOf(none)[0] === 'own' && !sourceOf(none, 'own').disabled && !none.main.textContent.includes(none.words.eng_fail_not_native[0]));
 
   // Each engine has its own saved games, and those of the other are brought when the player asks: at once where there are
   // none, and after a question where some are replaced.

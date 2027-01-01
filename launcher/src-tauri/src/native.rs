@@ -32,7 +32,7 @@ use suspect_settings_core::toml::{UnifiedDoc, UnifiedValue};
 pub const NATIVE: &str = "native";
 pub const CLASSIC: &str = "classic";
 /// Native's program, and the name of the game's program it makes (its `PROGRAM`).
-const STARTER: &str = "suspect-native.exe";
+pub(crate) const STARTER: &str = "suspect-native.exe";
 /// What both were called before: in the builds of 3.0.0 before it had this name, and its own. An install of
 /// then is one to replace, not none.
 const STARTER_BEFORE: [&str; 2] = ["victory-suspect-native.exe", "darner.exe"];
@@ -44,7 +44,7 @@ const PREPARES: &str = "v3.3.0";
 const PREPARE_LOG: &str = "native-prepare.log";
 /// Two of the files one before it made beside the game's program, which have other names now.
 const PARTS_BEFORE: [&str; 2] = ["darner_native.dll", "darner-native.exe"];
-const NOTE: &str = "suspect-native.json";
+pub(crate) const NOTE: &str = "suspect-native.json";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// How long a game that started itself again (F1's restart) may take to be there once the one before is gone.
 const AGAIN: Duration = Duration::from_secs(3);
@@ -53,7 +53,7 @@ pub fn dir(home: &Home) -> PathBuf {
     home.root.join(NATIVE)
 }
 
-fn starter(home: &Home) -> PathBuf {
+pub(crate) fn starter(home: &Home) -> PathBuf {
     dir(home).join(STARTER)
 }
 
@@ -75,6 +75,9 @@ pub struct Note {
     pub version: String,
     pub exe_sha256: String,
     pub installed: u64,
+    /// Whose program it is (`sources.rs`); empty in a note from before there were two.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub source: String,
     /// The program there is from before [`FIRST`]: no start runs it, and [`install`] replaces it.
     /// Never written down.
     #[serde(skip)]
@@ -121,8 +124,9 @@ fn usable(home: &Home) -> Result<Note, String> {
 
 /// Puts a `suspect-native.exe` in Native's place, whole or not at all, and notes which it is. What Native made beside the one
 /// before stays: it makes again only what another version needs. So does all of `home\` (saved games, settings, cache
-/// and logs), also of an install from before the program had our name.
-pub fn install(home: &Home, from: &Path, version: &str) -> Result<Note, String> {
+/// and logs), also of an install from before the program had our name. A program of another `source` (`sources.rs`) that
+/// is there is kept aside first.
+pub fn install_of(home: &Home, from: &Path, version: &str, source: &str) -> Result<Note, String> {
     use sha2::Digest;
     // its own helper may still run from this very file, making pipelines behind a closed game: it is told to
     // stop, and a file that is still in use is not written over.
@@ -135,14 +139,18 @@ pub fn install(home: &Home, from: &Path, version: &str) -> Result<Note, String> 
         return Err("native:not_a_program".into());
     }
     std::fs::create_dir_all(dir(home)).map_err(|e| e.to_string())?;
+    if crate::sources::active(home) != source {
+        crate::sources::keep(home)?;
+    }
     home::write_atomic(&starter(home), &bytes)?;
     // (Before it had this name, both programs were called so.)
     for old in STARTER_BEFORE.iter().flat_map(|before| [dir(home).join(before), dir(home).join(NATIVE).join(before)]).chain(PARTS_BEFORE.map(|part| dir(home).join(NATIVE).join(part))) {
         let _ = std::fs::remove_file(old);
     }
     choices_of_before(home);
-    let note = Note { version: version.into(), exe_sha256: hex::encode(sha2::Sha256::digest(&bytes)), installed: home::now(), old: false };
+    let note = Note { version: version.into(), exe_sha256: hex::encode(sha2::Sha256::digest(&bytes)), installed: home::now(), source: source.into(), old: false };
     home::write_atomic(&dir(home).join(NOTE), serde_json::to_string(&note).map_err(|e| e.to_string())?.as_bytes())?;
+    crate::sources::forget(home, source);
     Ok(note)
 }
 
@@ -184,6 +192,8 @@ pub struct Engines {
     pub active: &'static str,
     pub native: Info,
     pub classic: Info,
+    /// Where Native comes from, and what there is of each (lib.rs says).
+    pub sources: crate::sources::View,
 }
 
 /// Whether this PC's card runs Native, by what the card itself answers and no maker's name.
@@ -198,7 +208,7 @@ pub fn engines(home: &Home, cfg: &Config, pc: &Pc) -> Engines {
     let old = native.as_ref().is_some_and(|n| n.old);
     let native = Info { old, ..info(native.is_some(), native.map(|n| n.version).unwrap_or_default(), verdict(pc)) };
     let classic = info(classic.is_some(), classic.map(|c| c.version).unwrap_or_default(), pc.features.classic);
-    Engines { active: pick(&cfg.engine, &native, &classic), native, classic }
+    Engines { active: pick(&cfg.engine, &native, &classic), native, classic, ..Engines::default() }
 }
 
 /// The engine a start takes: the last one chosen while it is installed; Classic, the safe one, for a player who never
@@ -1170,6 +1180,12 @@ pub fn run(home: &Home, cfg: &Config, pc: &Pc, extra: &engine::Extra, say: &dyn 
             ..Default::default()
         },
     )
+}
+
+/// [`install_of`] of the official program.
+#[cfg(test)]
+pub fn install(home: &Home, from: &Path, version: &str) -> Result<Note, String> {
+    install_of(home, from, version, crate::sources::OFFICIAL)
 }
 
 #[cfg(test)]

@@ -44,6 +44,13 @@ pub(super) fn checked_manifest(home: &Home) -> Answer<update::Manifest> {
     Ok(m)
 }
 
+/// The fork's list, as [`checked_manifest`] has the official one.
+pub(super) fn checked_fork(home: &Home) -> Answer<update::Manifest> {
+    let m = super::held(&super::FORK_LIST).clone().ok_or("no_release")?;
+    update::current_fork(home, &m)?;
+    Ok(m)
+}
+
 pub(super) fn matching_install(home: &Home, release: &update::Release) -> Answer<Option<engine::Installed>> {
     let Some(i) = engine::installed(home).into_iter().find(|i| i.tag.eq_ignore_ascii_case(&release.tag))
         else { return Ok(None) };

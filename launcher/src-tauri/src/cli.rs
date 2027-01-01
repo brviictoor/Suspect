@@ -184,7 +184,10 @@ fn act(a: &Asked) -> Result<Value, String> {
             Ok(json!({ "versions": each }))
         }
         // Suspect Native's program, from a file (`--label` says which release it is), and the engine of the next starts.
-        "add-native" => serde_json::to_value(crate::native::install(&home, Path::new(&a.value), &a.label)?).map_err(|e| e.to_string()),
+        "add-native" => {
+            let file = Path::new(&a.value);
+            serde_json::to_value(crate::native::install_of(&home, file, &a.label, crate::sources::of_file(file)?)?).map_err(|e| e.to_string())
+        }
         "engine" => {
             if ![crate::native::NATIVE, crate::native::CLASSIC].contains(&a.value.as_str()) {
                 return Err("--engine needs native or classic".into());

@@ -1737,6 +1737,9 @@ async function checkUpdates(quiet = false, known = false) {
     if (!Array.isArray(next?.manifest?.engines)) throw 'manifest_wrong';
     if (cfg().channel !== channel || next.manifest.channel !== channel) throw 'manifest_changed';
     S.update = next;
+    // One of the two lists was read and the other was not (`both_lists`).
+    if (next.trouble === 'channel_unpublished') releases.pending = true;
+    else if (next.trouble) S.updateError = next.trouble;
     // The list says which SUSPECT NATIVE there is: what is offered is read again with it.
     S.engines = (await readEngines()) || S.engines;
     await runtimeBytes(recommended());
@@ -1852,6 +1855,52 @@ async function nativeUpdate() {
   }
   if (again) await checkUpdates(true, true);
 }
+/** Puts the official SUSPECT NATIVE or the player's own in use (sources.rs). One that is not on this PC is downloaded first. */
+async function nativeTurn(command, args, size = 0) {
+  if (releaseBusy()) return;
+  if (gameBusy()) { toast(say('e_running'), true); return; }
+  const looked = !!S.update;
+  let done = false;
+  releases.changing = true;
+  releases.lastError = '';
+  if (size) S.down = { what: ENGINES.native, done: 0, total: size, native: true };
+  draw();
+  try {
+    await (command === 'native_add' ? call('native_add', args) : call('native_source', args));
+    resetReleases();
+    await reload();
+    await refreshChecks();
+    done = true;
+    toast(say('done'));
+  } catch (e) {
+    releases.lastError = String(e?.message ?? e);
+    toast(errorText(e), true);
+  } finally {
+    S.down = null;
+    releases.changing = false;
+    draw();
+  }
+  // The list is of the one in use: what is newer than the other one is asked again, of the lists that are here.
+  if (done && looked) await checkUpdates(true, true);
+}
+/** Which SUSPECT NATIVE plays, beside what there is of each. Null where there is nothing to choose between. */
+function nativeSources(disabled) {
+  const from = S.engines?.sources, n = S.engines?.native;
+  if (!from?.active || !n.installed || n.old || !['', 'no_engine'].includes(engineBar('native'))) return null;
+  const names = { official: say('v_official'), own: say('ns_own') };
+  const there = (k) => !!(from[k].version || from[k].tag);
+  const line = (k) => h('div', { class: 'note num' }, `${names[k]}: `, h('bdi', null, from[k].version || (from[k].tag ? say('ns_get', from[k].tag, packageSize(from[k].size)) : say('v_not_installed'))));
+  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': say('ns_title', ENGINES.native) }, Object.keys(names).map((k) =>
+    h('button', { type: 'button', 'data-source': k, 'aria-pressed': String(from.active === k), disabled: disabled || !there(k), title: there(k) ? null : say('ns_none'),
+      onclick: () => from.active !== k && nativeTurn('native_source', { source: k }, from[k].version ? 0 : from[k].size) }, names[k])));
+  const add = btn(say('ns_add'), async () => {
+    const path = await T.dialog.open({ filters: [{ name: 'suspect-native.exe', extensions: ['exe'] }] });
+    if (path) await nativeTurn('native_add', { path });
+  }, 'quiet', { disabled, title: say('ns_add_t'), 'data-action': 'native_add' });
+  const row = optionRow(say('ns_title', ENGINES.native), say('ns_sub'), h('div', { class: 'row-flex' }, add, seg));
+  row.querySelector('.hint').append(...Object.keys(names).map(line));
+  return row;
+}
 async function getEngine() {
   if (releaseBusy() || S.boot.chosen) return;
   if (!S.update && S.boot.updates_configured && !S.boot.engine_online) await checkUpdates(true);
@@ -1904,7 +1953,7 @@ function updateControls() {
   const b=S.boot;
   return h('section',{class:'panel vu-hub'},
     h('div',{class:'spread'},
-      h('div',null,h('h2',null,say('v_updates')),h('bdi',{class:'note'},'GitHub · DKSus17/Suspect')),
+      h('div',null,h('h2',null,say('v_updates')),h('bdi',{class:'note'},'GitHub · DKSus17/Suspect · brviictoor/Suspect')),
       b.updates_configured && btn(say(releases.checking ? 'v_checking' : 'v_github'),()=>checkUpdates(), 'primary',
         {id:'vu-check',disabled:releaseBusy()})),
     b.updates_configured && optionRow(say('v_channel'),null,h('div',{class:'seg'},
@@ -1955,7 +2004,7 @@ PAGES.versions = async () => {
     && !b.engines.some(e=>e.tag===bundled.tag)) extras.push(bundled);
   for (const release of [engineRelease || bundled, ...extras]) await runtimeBytes(release);
   // The versions below are Classic's; SUSPECT NATIVE has the one it came with.
-  const enginesPanel=S.engines&&panel(say('engine'),null,Object.keys(ENGINES).map(k=>{
+  const enginesPanel=S.engines&&panel(say('engine'),null,Object.keys(ENGINES).flatMap(k=>{
     const version=!S.engines[k].installed?say('v_not_installed'):String(k==='classic'&&b.chosen||S.engines[k].version||'').replace(/^(?=\d)/,'v');
     const use=S.engines.active===k?h('span',{class:'tag on'},say('v_in_use')):
       btn(say('v_use'),()=>pickEngine(k),'',{disabled:disabled||!!engineBar(k),'data-engine':k,'aria-label':ENGINES[k]+' \u00b7 '+say('v_use')});
@@ -1971,7 +2020,7 @@ PAGES.versions = async () => {
     const barred=engineBar(k)&&engineBar(k)!=='no_engine';
     row.querySelector('.name').append(...[!barred&&k==='classic'&&h('span',{class:'tag'},say('eng_safe')),version&&h('bdi',{class:'tag'},version)].filter(Boolean).flatMap(t=>[' ',t]));
     if(engineBar(k)&&engineBar(k)!=='no_engine') row.querySelector('.hint').append(h('div',{class:'badt'},whyText(engineBar(k))));
-    return row;
+    return [row,k==='native'&&nativeSources(disabled)].filter(Boolean);
   }));
   const localPanel=panel(null,null,
     partHead(S.engines?say('v_installed')+' \u00b7 '+ENGINES.classic.replace(' ','\u00a0'):say('v_installed'),

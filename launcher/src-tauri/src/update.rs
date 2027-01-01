@@ -28,12 +28,21 @@ pub const BASE: &str = "https://github.com/DKSus17/Suspect/releases/latest/downl
 pub const PROJECT: &str = "victory-suspect";
 /// Where the project publishes its releases.
 pub const RELEASES: &str = "https://github.com/DKSus17/Suspect/releases/download/";
+/// The same two of the fork this launcher is from. Its list has the launcher and the fork's own Native (`sources.rs`), and
+/// is signed by the fork's key alone: neither list can name what the other publishes.
+pub const FORK_BASE: &str = "https://github.com/brviictoor/Suspect/releases/latest/download/";
+pub const FORK_RELEASES: &str = "https://github.com/brviictoor/Suspect/releases/download/";
 /// The engine this launcher came out with. It needs no manifest: its size and SHA-256 are in the program.
 const ENGINE: &str = include_str!("../engine-release.json");
 /// The same for Suspect Native.
 const NATIVE: &str = include_str!("../native-release.json");
 /// The public keys (hex, one a line, `#` comments). Empty until the publisher makes theirs.
 const KEYS: &str = include_str!("../update-keys.txt");
+/// The fork's (`scripts/fork-release.py`).
+const FORK_KEYS: &str = include_str!("../fork-keys.txt");
+/// The fork's one channel, and the name its serial is remembered by beside the official ones.
+const FORK_CHANNEL: &str = "stable";
+const FORK_SEEN: &str = "fork:stable";
 const MANIFEST_MOST: u64 = 1 << 20;
 const DOWNLOAD_MOST: u64 = 4 << 30;
 
@@ -207,14 +216,15 @@ fn redirect_allowed(previous: &[reqwest::Url], next: &reqwest::Url) -> bool {
         return false;
     }
     let url = from.as_str();
-    if let Some(name) = url.strip_prefix(BASE) {
+    let publishers = [(BASE, RELEASES), (FORK_BASE, FORK_RELEASES)];
+    if let Some((name, releases)) = publishers.iter().find_map(|(base, releases)| Some((url.strip_prefix(base)?, *releases))) {
         if !matches!(name, "stable.json" | "stable.json.sig" | "experimental.json" | "experimental.json.sig") {
             return false;
         }
-        if let Some((tag, asset)) = next.as_str().strip_prefix(RELEASES).and_then(|v| v.split_once('/')) {
-            return !tag.is_empty() && !tag.starts_with('.') && asset == name && own_address(next.as_str(), RELEASES);
+        if let Some((tag, asset)) = next.as_str().strip_prefix(releases).and_then(|v| v.split_once('/')) {
+            return !tag.is_empty() && !tag.starts_with('.') && asset == name && own_address(next.as_str(), releases);
         }
-    } else if !own_address(url, RELEASES) && url != crate::virage::URL {
+    } else if !publishers.iter().any(|(_, releases)| own_address(url, releases)) && url != crate::virage::URL {
         // (VIrage's package: one fixed address, and its SHA-256 is in the program.)
         return false;
     }
@@ -232,8 +242,17 @@ fn load_seen(home: &Home) -> Result<Seen, String> {
 
 pub fn current(home: &Home, m: &Manifest, channel: &str) -> Result<(), String> {
     if m.channel != channel_name(channel) { return Err("manifest_changed".into()); }
+    counts(home, m, channel_name(channel))
+}
+
+/// [`current`] of the fork's list.
+pub fn current_fork(home: &Home, m: &Manifest) -> Result<(), String> {
+    counts(home, m, FORK_SEEN)
+}
+
+fn counts(home: &Home, m: &Manifest, seen: &str) -> Result<(), String> {
     if m.expires <= home::now() { return Err("manifest_expired".into()); }
-    if load_seen(home)?.serials.get(&m.channel) != Some(&m.serial) {
+    if load_seen(home)?.serials.get(seen) != Some(&m.serial) {
         return Err("manifest_changed".into());
     }
     Ok(())
@@ -308,18 +327,27 @@ async fn small(c: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
 
 /// Reads a channel's manifest from the project's server. Nothing about the player or the PC is sent.
 pub async fn fetch(home: &Home, channel: &str) -> Result<Manifest, String> {
-    let keys = keys(KEYS);
+    let channel = channel_name(channel);
+    fetch_of(home, channel, channel, (BASE, RELEASES, KEYS)).await
+}
+
+/// Reads the fork's, whichever official channel the player follows.
+pub async fn fetch_fork(home: &Home) -> Result<Manifest, String> {
+    fetch_of(home, FORK_CHANNEL, FORK_SEEN, (FORK_BASE, FORK_RELEASES, FORK_KEYS)).await
+}
+
+async fn fetch_of(home: &Home, channel: &str, seen_as: &str, (base, releases, trusted): (&str, &str, &str)) -> Result<Manifest, String> {
+    let keys = keys(trusted);
     if keys.is_empty() {
         return Err("not_configured".into());
     }
-    let channel = channel_name(channel);
     let c = client()?;
-    let bytes = small(&c, &format!("{BASE}{channel}.json")).await?;
-    let sig = small(&c, &format!("{BASE}{channel}.json.sig")).await?;
+    let bytes = small(&c, &format!("{base}{channel}.json")).await?;
+    let sig = small(&c, &format!("{base}{channel}.json.sig")).await?;
     let mut seen = load_seen(home)?;
-    let last = seen.serials.get(channel).copied().unwrap_or(0);
-    let m = verify(&bytes, &String::from_utf8_lossy(&sig), &keys, channel, home::now(), last, RELEASES)?;
-    seen.serials.insert(channel.into(), m.serial);
+    let last = seen.serials.get(seen_as).copied().unwrap_or(0);
+    let m = verify(&bytes, &String::from_utf8_lossy(&sig), &keys, channel, home::now(), last, releases)?;
+    seen.serials.insert(seen_as.into(), m.serial);
     home::write_atomic(&seen_file(home), serde_json::to_string(&seen).map_err(|e| e.to_string())?.as_bytes())?;
     Ok(m)
 }
@@ -952,7 +980,12 @@ mod tests {
         ] {
             assert!(!redirect_allowed(std::slice::from_ref(&latest), &url(other)));
         }
-        assert!(!redirect_allowed(&[latest, tagged, cdn.clone()], &cdn));
+        assert!(!redirect_allowed(&[latest.clone(), tagged, cdn.clone()], &cdn));
+        // The fork's list leads to the fork's releases, and neither to the other's.
+        let (fork, of_fork) = (url(&format!("{FORK_BASE}stable.json")), url(&format!("{FORK_RELEASES}v3.3.0-0.0.1/stable.json")));
+        assert!(redirect_allowed(std::slice::from_ref(&fork), &of_fork) && redirect_allowed(&[fork.clone(), of_fork.clone()], &cdn));
+        assert!(!redirect_allowed(std::slice::from_ref(&fork), &url(&format!("{RELEASES}v3.3.0/stable.json"))));
+        assert!(!redirect_allowed(&[url(&format!("{BASE}stable.json"))], &of_fork));
         // Nothing of others is fetched: their releases do not lead there.
         assert!(!redirect_allowed(&[url("https://github.com/other/other/releases/download/v1/other.zip")], &cdn));
         // But VIrage's one package.
@@ -1028,6 +1061,8 @@ mod tests {
         let of = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
         let trusted = std::fs::read_to_string(of("SUSPECT_LIST_KEYS")).expect("LIST_KEYS_UNREADABLE");
         let trusted = keys(trusted.trim_start_matches('\u{feff}'));
+        // (`scripts/fork-release.py` has the fork's list checked.)
+        let releases = if std::env::var("SUSPECT_LIST_OF").is_ok_and(|of| of == "fork") { FORK_RELEASES } else { RELEASES };
         let list = PathBuf::from(of("SUSPECT_LIST"));
         let bytes = std::fs::read(&list).expect("LIST_UNREADABLE");
         let sig = PathBuf::from(format!("{}.sig", list.display()));
@@ -1042,12 +1077,43 @@ mod tests {
             seed.fill(0);
             assert!(trusted.contains(&signer.verifying_key()), "LIST_KEY_IS_NOT_THE_PAIR");
             let signature = hex::encode(signer.sign(&bytes).to_bytes());
-            verify(&bytes, &signature, &trusted, "stable", now, last, RELEASES).expect("LIST_REFUSED");
+            verify(&bytes, &signature, &trusted, "stable", now, last, releases).expect("LIST_REFUSED");
             std::fs::write(&sig, signature + "\n").expect("LIST_NOT_WRITTEN");
         }
         let signature = std::fs::read_to_string(&sig).expect("LIST_UNSIGNED");
-        let m = verify(&bytes, &signature, &trusted, "stable", now, last, RELEASES).expect("LIST_REFUSED");
+        let m = verify(&bytes, &signature, &trusted, "stable", now, last, releases).expect("LIST_REFUSED");
         println!("LIST_ACCEPTED serial={} engines={}", m.serial, m.engines.len());
+    }
+
+    /// Each list counts by its own key, addresses and serial: the official key does not sign for the fork, nor the other way
+    /// round, and a fork's release names nothing of the original's.
+    #[test]
+    fn the_forks_list_and_the_official_one_do_not_stand_for_each_other() {
+        assert_eq!((keys(KEYS).len(), keys(FORK_KEYS).len()), (1, 1));
+        assert_ne!(keys(KEYS), keys(FORK_KEYS));
+        let of = |base: &str| Release {
+            url: format!("{base}v3.3.0-0.0.1/Suspect-Native-3.3.0-0.0.1.exe"), version: "3.3.0-0.0.1".into(), tag: "v3.3.0-0.0.1".into(), exe_sha256: String::new(), ..release("v3.3.0")
+        };
+        let launcher = Release { url: format!("{FORK_RELEASES}v3.3.0-0.0.1/Suspect-Launcher.exe"), ..of(FORK_RELEASES) };
+        let fork = Manifest { engines: Vec::new(), launcher: Some(launcher), native: Some(of(FORK_RELEASES)), ..manifest() };
+        let signed = |m: &Manifest, by: u8, trusted: u8, base: &str| {
+            let bytes = serde_json::to_vec(m).unwrap();
+            verify(&bytes, &hex::encode(key(by).sign(&bytes).to_bytes()), &[key(trusted).verifying_key()], "stable", 1000, 0, base)
+        };
+        assert_eq!(signed(&fork, 7, 7, FORK_RELEASES).unwrap(), fork);
+        assert_eq!(signed(&fork, 1, 7, FORK_RELEASES).unwrap_err(), "manifest_signature");
+        assert_eq!(signed(&fork, 7, 7, RELEASES).unwrap_err(), "manifest_wrong");
+        assert_eq!(signed(&Manifest { native: Some(of(RELEASES)), ..fork.clone() }, 7, 7, FORK_RELEASES).unwrap_err(), "manifest_wrong");
+
+        let s = Scratch::new("fork-serial");
+        let m = Manifest { expires: home::now() + 120, ..fork };
+        let mut seen = Seen::default();
+        seen.serials.insert("stable".into(), m.serial);
+        home::write_atomic(&seen_file(&s.0), &serde_json::to_vec(&seen).unwrap()).unwrap();
+        assert_eq!(current_fork(&s.0, &m).unwrap_err(), "manifest_changed", "the official list's serial is not the fork's");
+        seen.serials.insert(FORK_SEEN.into(), m.serial);
+        home::write_atomic(&seen_file(&s.0), &serde_json::to_vec(&seen).unwrap()).unwrap();
+        assert!(current_fork(&s.0, &m).is_ok());
     }
 
     #[test]

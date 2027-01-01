@@ -1,0 +1,2 @@
+# Update verification keys of this fork. No private material here.
+a7997adc2d64d31ab40594c4793d1e9ff79275c8934f2f565f9a50c5ecda1033

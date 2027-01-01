@@ -10,7 +10,8 @@ from pathlib import Path
 
 GH = "https://github.com/DKSus17/Suspect"
 VB = "https://git.victorybogdy.com/victory-bogdy/victory-suspect"
-TAG = re.compile(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-(?:alpha|beta|rc)(?:\.[0-9]+)?)?")
+# Behind the dash stands a pre-release's word, or the three numbers of this fork's own version of a release (v3.3.0-0.0.1).
+TAG = re.compile(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-(?:(?:alpha|beta|rc)(?:\.[0-9]+)?|(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}))?")
 LAUNCHER = "VIctory-Suspect-Launcher.exe"
 MENU = "BogdyMenu-1.0.0-suspect-source.zip"
 

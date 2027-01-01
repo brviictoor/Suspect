@@ -1484,7 +1484,8 @@ mod tests {
     /// An install noted by a date gets the first one with a number of ours; one of a later number is not taken back.
     #[test]
     fn an_install_noted_by_its_date_is_earlier_than_any_number() {
-        for (noted, tag, gets) in [("v2026.12.25.01", "v3.0.0", true), ("", "v3.0.0", true), ("v3.0.0", "v3.0.0", true), ("v3.0.0", "v3.0.1", true), ("v3.0.1", "v3.0.0", false), ("v3.0.10", "v3.0.9", false)] {
+        for (noted, tag, gets) in [("v2026.12.25.01", "v3.0.0", true), ("", "v3.0.0", true), ("v3.0.0", "v3.0.0", true), ("v3.0.0", "v3.0.1", true), ("v3.0.1", "v3.0.0", false), ("v3.0.10", "v3.0.9", false),
+            ("v3.3.0-0.0.1", "v3.3.0", false), ("v3.3.0-0.0.1", "v3.3.0-0.0.2", true), ("v3.3.0-0.0.9", "v3.3.1", true)] {
             assert_eq!(no_later_than(noted, tag), gets, "{noted} {tag}");
         }
     }

@@ -79,13 +79,15 @@ pub fn tag_ok(tag: &str) -> bool {
     (1..=64).contains(&tag.len()) && tag.starts_with('v') && !tag.contains("..") && tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
 }
 
-/// `(1, 0, 0, "alpha.2")`-like order: a pre-release comes before its release.
+/// `(1, 0, 0, "alpha.2")`-like order: a pre-release comes before its release. Three numbers behind the dash are a
+/// fork's own version of that release ("3.3.0-0.0.1"): after it, and before the next release.
 pub fn version_key(v: &str) -> (u64, u64, u64, bool, Vec<(u64, String)>) {
     let v = v.trim_start_matches('v');
     let (core, pre) = v.split_once('-').unwrap_or((v, ""));
     let mut n = core.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
+    let of_fork = pre.split('.').count() == 3 && pre.split('.').all(|p| p.parse::<u64>().is_ok());
     let parts = pre.split('.').filter(|p| !p.is_empty()).map(|p| p.parse::<u64>().map_or_else(|_| (u64::MAX, p.to_string()), |n| (n, String::new()))).collect();
-    (n.next().unwrap_or(0), n.next().unwrap_or(0), n.next().unwrap_or(0), pre.is_empty(), parts)
+    (n.next().unwrap_or(0), n.next().unwrap_or(0), n.next().unwrap_or(0), pre.is_empty() || of_fork, parts)
 }
 
 pub fn installed(home: &Home) -> Vec<Installed> {
@@ -1711,10 +1713,14 @@ mod tests {
         let mut v = ["1.0.0", "1.0.0-alpha.2", "1.0.0-alpha.10", "1.0.1-beta.1", "1.0.0-beta.1"];
         v.sort_by_key(|v| version_key(v));
         assert_eq!(v, ["1.0.0-alpha.2", "1.0.0-alpha.10", "1.0.0-beta.1", "1.0.0", "1.0.1-beta.1"]);
+        let mut v = ["3.3.1", "3.3.0-0.0.10", "3.3.0", "3.3.0-0.1.0", "3.3.0-0.0.2", "3.3.0-beta.1", "3.3.1-0.0.1"];
+        v.sort_by_key(|v| version_key(v));
+        assert_eq!(v, ["3.3.0-beta.1", "3.3.0", "3.3.0-0.0.2", "3.3.0-0.0.10", "3.3.0-0.1.0", "3.3.1", "3.3.1-0.0.1"]);
         for bad in ["", "1.0", "v1/..", "v1..2", "v1 0", r"v1\x"] {
             assert!(!tag_ok(bad), "{bad}");
         }
         assert!(tag_ok("v1.0.0-alpha.1"));
+        assert!(tag_ok("v3.3.0-0.0.1"));
     }
 
     #[test]

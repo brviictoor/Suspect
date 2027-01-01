@@ -1172,13 +1172,14 @@ PAGES.performance = async () => {
 
 // ---- benchmarks ----
 
-// Whether engine version `v` (1.0.1, 1.0.0-beta.2) is `since` or later; a pre-release comes before its release.
+// Whether engine version `v` (1.0.1, 1.0.0-beta.2) is `since` or later; a pre-release comes before its release,
+// and a fork's own version of a release (3.3.0-0.0.1) after it, as in `engine::version_key`.
 function versionAtLeast(v, since) {
   if (v === since) return true;
   const [core, pre] = String(v || '').split('-');
   const a = core.split('.').map((n) => Number(n) || 0), b = since.split('.').map((n) => Number(n) || 0);
   for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
-  return !pre;
+  return !pre || /^\d+\.\d+\.\d+$/.test(pre);
 }
 
 // ---- the performance profiles (`engine::PROFILES`) ----

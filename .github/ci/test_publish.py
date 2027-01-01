@@ -14,9 +14,9 @@ class ReleaseGate(unittest.TestCase):
     commit = "a" * 40
 
     def test_version(self):
-        for tag in ["v1.2.0", "v1.2.0-beta", "v1.2.0-rc.2"]:
+        for tag in ["v1.2.0", "v1.2.0-beta", "v1.2.0-rc.2", "v3.3.0-0.0.1"]:
             self.assertTrue(TAG.fullmatch(tag))
-        for tag in ["v1.0", "v01.2.0", "v1.2.0-extra/branch", "latest", "v1.2.0\n"]:
+        for tag in ["v1.0", "v01.2.0", "v1.2.0-extra/branch", "latest", "v1.2.0\n", "v3.3.0-0.0", "v3.3.0-0.0.01", "v3.3.0-0.0.1.2"]:
             self.assertFalse(TAG.fullmatch(tag))
         with patch.dict(os.environ, GITHUB_EVENT_NAME="push", GITHUB_REF="refs/tags/v999.999.999"):
             with self.assertRaisesRegex(ValueError, "Tag does not match"):

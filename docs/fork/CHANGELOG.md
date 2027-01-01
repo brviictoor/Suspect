@@ -12,6 +12,7 @@ SUSPECT NATIVE:
 - The pull request also lowers the recording threads to the game's own 5 on NVIDIA cards, which turns on asynchronous compute. Here the default is still half of the processor's threads, 6 to 8. On an RTX 4060 Ti with a Ryzen 7 5800X3D at 1080p, the card waited 4.9 ms a frame for work with 5 threads and 2.8 ms with 8, in two short sessions. To try asynchronous compute, set **F1 → Advanced → Recording threads** to the game's own 5.
 - On NVIDIA cards, two compute shaders after Tequila and vodka-continued replace the game's. On an RTX 4060 Ti at 1080p, with made-up inputs, the second filter of the reflections went from 1.17 to 0.91 ms and the sun's distant shadow from 0.70 to 0.31 ms. `SUSPECT_NATIVE_SHORT_PROGRAMS=0` turns them off.
 - On Intel processors, the game's 19 `insertq` instructions, which only AMD's have, become plain code after LarpCity's larp. Each one used to raise an exception every time it ran. This has not been tried on an Intel processor yet. `SUSPECT_NATIVE_PATCH_INSERTQ=0` turns it off.
+- The pull request builds the structures for ray tracing on a second queue of the card, beside the rest of the frame. Lights and walls in a shop flashed with it on an RTX 4060 Ti, so it is off here. `SUSPECT_NATIVE_PC_RENDER_BUILDS_BESIDE=1` turns it on.
 - The first start after the update prepares the shaders again.
 
 Launcher:

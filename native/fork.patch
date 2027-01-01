@@ -1,11 +1,11 @@
 diff --git a/NOTICE.md b/NOTICE.md
-index dd14bd2..736cf96 100644
+index dd14bd2..db68002 100644
 --- a/NOTICE.md
 +++ b/NOTICE.md
 @@ -1,5 +1,7 @@
  # Notices and credits
  
-+> **And this is a modified version of Suspect Native 3.3.1.** It was changed from 2026-12-31 to 2027-01-01 by the unofficial fork https://github.com/brviictoor/Suspect, which is neither the Suspect project's nor Darner's. Changed: the whole of Suspect's pull request 70 by Exxxy (https://github.com/DKSus17/Suspect/pull/70, GPL-3.0-or-later; not in a release of the original yet) is in: shorter mesh programs, the title's own asynchronous compute (where the recording threads are set to the title's own five, and not by itself as in the pull request: how many there are by themselves is as in 3.3.1), less waiting for the bus, and DLSS's models J and K told how bright the picture is; two compute programs after vodka-continued and Tequila run in the place of the pack's on NVIDIA's cards under Windows ("Short programs for passes that cost much on NVIDIA's cards", below); DLSS that the card refused is asked for again up to five times, after a longer wait each time (`native/crates/suspect-pc/src/render/dlss.rs`); the title's `insertq` instructions become plain code on processors that lack them ("`insertq` as code of this processor", below); and the version number.
++> **And this is a modified version of Suspect Native 3.3.1.** It was changed from 2026-12-31 to 2027-01-01 by the unofficial fork https://github.com/brviictoor/Suspect, which is neither the Suspect project's nor Darner's. Changed: the whole of Suspect's pull request 70 by Exxxy (https://github.com/DKSus17/Suspect/pull/70, GPL-3.0-or-later; not in a release of the original yet) is in: shorter mesh programs, the title's own asynchronous compute (where the recording threads are set to the title's own five, and not by itself as in the pull request: how many there are by themselves is as in 3.3.1), less waiting for the bus, and DLSS's models J and K told how bright the picture is; what it builds for rays beside the graphics queue is built on that queue again, unless `SUSPECT_NATIVE_PC_RENDER_BUILDS_BESIDE=1`, for light flashed with it; two compute programs after vodka-continued and Tequila run in the place of the pack's on NVIDIA's cards under Windows ("Short programs for passes that cost much on NVIDIA's cards", below); DLSS that the card refused is asked for again up to five times, after a longer wait each time (`native/crates/suspect-pc/src/render/dlss.rs`); the title's `insertq` instructions become plain code on processors that lack them ("`insertq` as code of this processor", below); and the version number.
 +
  > **This is a modified version of Darner.** "SUSPECT NATIVE" 3.3.1, the program `suspect-native.exe` of Suspect, is Darner `v2026.12.28.01` as changed by the Suspect project from 2026-12-26 to 2026-12-31. Changed: the names the program, its windows, its logs, its messages and its menu texts show ("SUSPECT NATIVE" and "Suspect" where Darner's stood), the look of its windows and menus, its icon, version resource and version number; the names of its switches, `SUSPECT_NATIVE_` and the rest where Darner's are `DARNER_*`, and of its crates, libraries, files and folders, `suspect` and the rest where Darner's are `darner` (what is below names them as Darner does); a start without its own window, for Suspect's launcher (`SUSPECT_NATIVE_PRELOAD_WINDOW=0`); its list of folders and its achievements kept under the folder `SUSPECT_NATIVE_HOME` names; no question to Darner's site about new versions; the vibration of Xbox pads as Darner put it right in v2026.12.26.01 (`native/vibration.patch` in Suspect's repository); mods see their host as `darner.exe`, as they did; nothing is read from or written to the folder of a Darner of the player's own (`%LOCALAPPDATA%\darner`). Added in 3.1.0, from what Darner did after `v2026.12.25.01`, by its authors (trustno1-coder, HungrySharkNet, Zenka, ntsthay): corrections and improvements of the picture, of its pacing, of the memory of the graphics card, of the recording of its commands, of loading, of the log and of running under Wine; and by the Suspect project: a run for a benchmark's module, which is told what the picture is made with, one preload worker when one is asked for, and what F1 says where NVIDIA's profile cannot be changed and of a second start. From 3.2.0 on it stands on Darner as of 2026-12-28 (commit `738fa445`), with what is named above on top. It is not Darner: Darner's authors did not make it, do not endorse it and do not answer for it. Everything below is Darner's own notice, with what the Suspect project brought from elsewhere added to it, and holds for this version too. The licence stays the GNU General Public License, version 3 or later ([LICENSE](LICENSE)).
  
@@ -8353,18 +8353,21 @@ index d0fc513..c465ca1 100644
      #[test]
      fn the_arena_may_lie_over_the_border_of_two_windows() {
 diff --git a/native/crates/suspect-pc/src/render/structures.rs b/native/crates/suspect-pc/src/render/structures.rs
-index fc68c67..8d292d3 100644
+index fc68c67..582887f 100644
 --- a/native/crates/suspect-pc/src/render/structures.rs
 +++ b/native/crates/suspect-pc/src/render/structures.rs
-@@ -3,6 +3,26 @@ use super::super::rays::{self, ALLOW_COMPACTION, ALLOW_UPDATE, Built, Geometry,
+@@ -3,6 +3,38 @@ use super::super::rays::{self, ALLOW_COMPACTION, ALLOW_UPDATE, Built, Geometry,
  use super::super::records;
  use super::*;
  use crate::system::pieces;
 +use std::sync::OnceLock;
 +
-+/// Whether what a graphics queue has built runs on a queue for dispatches, beside what comes after it there (`SUSPECT_NATIVE_PC_RENDER_BUILDS_BESIDE=0`:
-+/// where the engine recorded it). The engine's builds of a frame are one step, its first reader is the lighting some milliseconds later, and on
++/// Whether what a graphics queue has built runs on a queue for dispatches, beside what comes after it there (`SUSPECT_NATIVE_PC_RENDER_BUILDS_BESIDE=1`;
++/// if not, where the engine recorded it). The engine's builds of a frame are one step, its first reader is the lighting some milliseconds later, and on
 +/// the graphics queue the card's cores stand half empty for it. (The engine itself has the step on an asynchronous queue, where it has one.)
++///
++/// Off by itself since this fork's 3.3.1-0.0.2; pull request 70 has it on. With it, the light of a shop flashed from frame to frame on an RTX 4060 Ti, and
++/// not with it off. Why is not known. (The engine takes the builds for done where it recorded them, and may use the memory they read for something else.)
 +pub(super) fn beside() -> bool {
 +    static ON: OnceLock<bool> = OnceLock::new();
 +    #[cfg(test)]
@@ -8372,7 +8375,16 @@ index fc68c67..8d292d3 100644
 +        return false;
 +    }
 +    super::super::sides::of("beside")
-+        .unwrap_or_else(|| *ON.get_or_init(|| !std::env::var("SUSPECT_NATIVE_PC_RENDER_BUILDS_BESIDE").is_ok_and(|v| v.trim() == "0")))
++        .unwrap_or_else(|| *ON.get_or_init(|| wanted(std::env::var("SUSPECT_NATIVE_PC_RENDER_BUILDS_BESIDE").ok().as_deref())))
++}
++
++/// (The tests go that way where nothing is said, and the other with [`TEST_IN_PLACE`].)
++fn wanted(said: Option<&str>) -> bool {
++    match said.map(str::trim) {
++        Some("1") => true,
++        Some("0") => false,
++        _ => cfg!(test),
++    }
 +}
 +
 +#[cfg(test)]
@@ -8383,7 +8395,7 @@ index fc68c67..8d292d3 100644
  
  /// Threads of a group of our programs, and what one thread of the unpacking of triangles does.
  const THREADS: u32 = 64;
-@@ -57,6 +77,37 @@ fn split(va: u64) -> (u64, u32) {
+@@ -57,6 +89,37 @@ fn split(va: u64) -> (u64, u32) {
  }
  
  impl Recorder {
@@ -8421,7 +8433,7 @@ index fc68c67..8d292d3 100644
      /// The engine builds structures: for each its record (its sizes, the buffer for its smaller size, what it is made of), where it goes, and
      /// whether it is there already (empty: none of them).
      ///
-@@ -95,10 +146,9 @@ impl Recorder {
+@@ -95,10 +158,9 @@ impl Recorder {
      pub(crate) unsafe fn make_small(&mut self, from: &[u64], to: &[u64]) {
          // SAFETY: the caller's, all the way down.
          unsafe {
@@ -8433,7 +8445,7 @@ index fc68c67..8d292d3 100644
              let r = self.shared();
              let mut list = self.list();
              let mut empty = Vec::new();
-@@ -128,8 +178,11 @@ impl Recorder {
+@@ -128,8 +190,11 @@ impl Recorder {
              self.worked = true;
              // (Behind all of the above: work of its own may end this list for the next, where long ones are cut.)
              for to in empty {
@@ -8446,7 +8458,7 @@ index fc68c67..8d292d3 100644
          }
      }
  
-@@ -139,6 +192,7 @@ impl Recorder {
+@@ -139,6 +204,7 @@ impl Recorder {
      /// As [`Recorder::begin`].
      pub(super) unsafe fn structure_of(&mut self, n: usize, i: usize, entry: u32) -> u64 {
          let r = self.shared();
@@ -8454,7 +8466,7 @@ index fc68c67..8d292d3 100644
          // SAFETY: the caller's.
          match unsafe { self.structure_named(n, i, entry) } {
              Some(at) if r.rays.at(at).is_some_and(|(_, built)| built.is_some()) => at,
-@@ -175,10 +229,18 @@ impl Recorder {
+@@ -175,10 +241,18 @@ impl Recorder {
      unsafe fn structures(&mut self, jobs: &[Job]) {
          // SAFETY: the caller's, all the way down.
          unsafe {
@@ -8475,7 +8487,7 @@ index fc68c67..8d292d3 100644
              let r = self.shared();
              let mut batch = Batch::default();
              for job in jobs {
-@@ -225,6 +287,7 @@ impl Recorder {
+@@ -225,6 +299,7 @@ impl Recorder {
                  return;
              }
              self.barriers();
@@ -9076,7 +9088,7 @@ index f9ecf52..d2b162b 100644
  fn the_files_begin_as_they_always_did() {
      let known = "6c617270206473746f726167650000009d0b9d21a667708c5cda017b7d0f3032254d62bbd8b3cda79a9e148b2c1da4b2";
 diff --git a/native/docs/PC_RENDER.md b/native/docs/PC_RENDER.md
-index 811cec9..724ed33 100644
+index 811cec9..c539e48 100644
 --- a/native/docs/PC_RENDER.md
 +++ b/native/docs/PC_RENDER.md
 @@ -251,6 +251,8 @@ six frames after the last one went (frames that count, see below). It is card me
@@ -9145,7 +9157,7 @@ index 811cec9..724ed33 100644
  | `SUSPECT_NATIVE_PC_RENDER_TIMES=1`, `=2`, `=0` | the card's clock for all frames, or for none (else a few of every 3,600) |
 +| `SUSPECT_NATIVE_PC_RENDER_DLSS_EXPOSURE=auto` or a factor | how bright DLSS takes the picture (not Ray Reconstruction): found by the library, or this. If not set, models J and K are told 1, the others find it |
 +| `SUSPECT_NATIVE_PC_RENDER_HANDED=0` | mesh programs hand on all they have, not only what the pixel program behind them reads |
-+| `SUSPECT_NATIVE_PC_RENDER_BUILDS_BESIDE=0` | structures for rays are built on the graphics queue, not beside it |
++| `SUSPECT_NATIVE_PC_RENDER_BUILDS_BESIDE=1` | structures for rays are built beside the graphics queue, not on it. Light can flash from frame to frame with it |
 +| `SUSPECT_NATIVE_PC_RENDER_SIDES=<what>:<frames>` | `what` (`handed`, `pack` and others) takes turns, on and off for so many frames each; the log says the difference (`sides.rs`) |
 +| `SUSPECT_NATIVE_PC_RENDER_LISTS_NEAR=0` | a list in the title's own memory that a vertex program reads itself is read over the bus, and not copied to the card before the draw (`transfer.rs`, `list_near`) |
 +| `SUSPECT_NATIVE_PC_RENDER_TIMES_FILE=<file>` | with the clock on: every list's times go to a file too, for a look at single frames (`clock.rs`, `Written`) |

@@ -3,13 +3,14 @@
 
     python -P scripts/fork-release.py key
     python -P scripts/fork-release.py make --version 3.3.0-0.0.1 --launcher <Suspect-Launcher.exe> [--native <exe>] [--previous <stable.json>]
+                                            [--with <file> ...]
 
 `key` makes the Ed25519 key once, in `%USERPROFILE%\\.suspect-fork\\updates.key`, readable by this Windows account alone, and
 writes its public half to `launcher/src-tauri/fork-keys.txt`, which goes into every launcher. The private half is never
 shown and never leaves that folder. Without it no installed launcher of this fork takes another update.
 
 `make` leaves in `build/fork-release/v<version>` the files of the GitHub release `v<version>`: the programs under the names
-the launcher asks for, `stable.json`, its signature and the SHA-256 of each. Without `--native`, the one the previous list
+the launcher asks for, `stable.json`, its signature, the files of `--with` (the licences) and the SHA-256 of each. Without `--native`, the one the previous list
 names stays in it.
 """
 import argparse, hashlib, json, os, re, shutil, subprocess, sys, time
@@ -123,6 +124,10 @@ def make(a):
     elif old.get("native"):
         m["native"] = old["native"]
 
+    for more in map(Path, a.more):
+        need(more.name not in {*files, LIST, f"{LIST}.sig", "SHA256SUMS.txt"}, f"two files of the release would be {more.name}")
+        files[more.name] = more
+
     out = Path(a.out).resolve() if a.out else REPO / "build" / "fork-release" / tag
     need(not out.exists(), f"{out} is there already")
     out.mkdir(parents=True)
@@ -151,6 +156,7 @@ def main():
     m.add_argument("--launcher", required=True)
     m.add_argument("--native")
     m.add_argument("--previous", help="the published stable.json, with its .sig beside it")
+    m.add_argument("--with", dest="more", action="append", default=[], help="another file of the release, as it is (its licences)")
     m.add_argument("--out", help="another folder than build/fork-release/v<version>")
     a = p.parse_args()
     try:

@@ -1,3 +1,6 @@
+> [!NOTE]
+> This is an unofficial fork of [DKSus17/Suspect](https://github.com/DKSus17/Suspect). The violet launcher is ours, and its [changes](docs/fork/CHANGELOG.md) are listed apart. Everything below is the original's.
+
 <p align="center"><img src="docs/media/banner.png" width="100%" alt="Suspect"></p>
 
 <p align="center"><strong>Suspect v3.3.0</strong><br>

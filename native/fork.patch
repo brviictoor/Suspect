@@ -1,0 +1,81 @@
+diff --git a/NOTICE.md b/NOTICE.md
+--- a/NOTICE.md
++++ b/NOTICE.md
+@@ -1,4 +1,6 @@
+ # Notices and credits
++
++> **And this is a modified version of Suspect Native 3.3.0.** It was changed on 2026-12-31 by the unofficial fork https://github.com/brviictoor/Suspect, which is neither the Suspect project's nor Darner's. Changed: DLSS that the card refused is asked for again up to five times, after a longer wait each time (`native/crates/suspect-pc/src/render/dlss.rs`), and the version number.
+ 
+ > **This is a modified version of Darner.** "SUSPECT NATIVE" 3.3.0, the program `suspect-native.exe` of Suspect, is Darner `v2026.12.28.01` as changed by the Suspect project from 2026-12-26 to 2026-12-31. Changed: the names the program, its windows, its logs, its messages and its menu texts show ("SUSPECT NATIVE" and "Suspect" where Darner's stood), the look of its windows and menus, its icon, version resource and version number; the names of its switches, `SUSPECT_NATIVE_` and the rest where Darner's are `DARNER_*`, and of its crates, libraries, files and folders, `suspect` and the rest where Darner's are `darner` (what is below names them as Darner does); a start without its own window, for Suspect's launcher (`SUSPECT_NATIVE_PRELOAD_WINDOW=0`); its list of folders and its achievements kept under the folder `SUSPECT_NATIVE_HOME` names; no question to Darner's site about new versions; the vibration of Xbox pads as Darner put it right in v2026.12.26.01 (`native/vibration.patch` in Suspect's repository); mods see their host as `darner.exe`, as they did; nothing is read from or written to the folder of a Darner of the player's own (`%LOCALAPPDATA%\darner`). Added in 3.1.0, from what Darner did after `v2026.12.25.01`, by its authors (trustno1-coder, HungrySharkNet, Zenka, ntsthay): corrections and improvements of the picture, of its pacing, of the memory of the graphics card, of the recording of its commands, of loading, of the log and of running under Wine; and by the Suspect project: a run for a benchmark's module, which is told what the picture is made with, one preload worker when one is asked for, and what F1 says where NVIDIA's profile cannot be changed and of a second start. From 3.2.0 on it stands on Darner as of 2026-12-28 (commit `738fa445`), with what is named above on top. It is not Darner: Darner's authors did not make it, do not endorse it and do not answer for it. Everything below is Darner's own notice, with what the Suspect project brought from elsewhere added to it, and holds for this version too. The licence stays the GNU General Public License, version 3 or later ([LICENSE](LICENSE)).
+ 
+diff --git a/native/crates/suspect-pc/src/render/dlss.rs b/native/crates/suspect-pc/src/render/dlss.rs
+--- a/native/crates/suspect-pc/src/render/dlss.rs
++++ b/native/crates/suspect-pc/src/render/dlss.rs
+@@ -274,6 +274,19 @@
+     model: u32,
+ }
+ 
++/// The library made none for this size, output and model: when it said so last, and how often in a row.
++struct Refused {
++    of: ([u32; 2], [u32; 2], u32),
++    at: Instant,
++    times: u32,
++}
++
++/// Whether one refused `times` in a row is asked for once more, `since` the last time. (A card that was full for a moment has room again a little later. One
++/// that cannot have it at all is asked five times more, each after twice the wait: each try costs a part of a frame.)
++fn once_more(times: u32, since: Duration) -> bool {
++    times <= 5 && since >= Duration::from_secs(5 << times.saturating_sub(1))
++}
++
+ #[derive(Default)]
+ struct Asked {
+     flags: u32,
+@@ -289,7 +302,7 @@
+     /// AMD's, if that is who does it ([`super::fsr`]), and whether the log has what it gets.
+     fsr: Option<fsr::Context>,
+     told: bool,
+-    refused: Option<([u32; 2], [u32; 2], u32)>,
++    refused: Option<Refused>,
+     /// Which made the picture before this one (that with the rays: `true`); none: there is nothing before the next.
+     last: Option<bool>,
+ }
+@@ -657,7 +670,8 @@
+         leave(asked.rays.take());
+         asked.last = asked.last.filter(|rays| !*rays);
+     }
+-    if asked.feature.is_none() && asked.refused == Some((render, output, MODEL.load(Relaxed))) {
++    let this = (render, output, MODEL.load(Relaxed));
++    if asked.feature.is_none() && asked.refused.as_ref().is_some_and(|r| r.of == this && !once_more(r.times, r.at.elapsed())) {
+         return Err("it was refused for this size and model".into());
+     }
+     let jitter = [number(0x168), number(0x16C)];
+@@ -817,9 +831,10 @@
+             }
+             if asked.feature.is_none() {
+                 match feature(ngx, asked.flags, list.as_raw(), most, output, auto_exposure, false) {
+-                    Ok(f) => asked.feature = Some(f),
++                    Ok(f) => (asked.feature, asked.refused) = (Some(f), None),
+                     Err(why) => {
+-                        asked.refused = Some((render, output, MODEL.load(Relaxed)));
++                        let times = asked.refused.as_ref().filter(|r| r.of == this).map_or(0, |r| r.times) + 1;
++                        asked.refused = Some(Refused { of: this, at: Instant::now(), times });
+                         return Err(why);
+                     }
+                 }
+@@ -918,6 +933,15 @@
+     }
+ 
+     #[test]
++    fn a_refused_one_is_asked_for_again_five_times_and_then_no_more() {
++        let secs = Duration::from_secs;
++        assert!(!once_more(1, secs(4)) && once_more(1, secs(5)));
++        assert!(!once_more(2, secs(9)) && once_more(2, secs(10)));
++        assert!(!once_more(5, secs(79)) && once_more(5, secs(80)));
++        assert!(!once_more(6, secs(100_000)) && !once_more(u32::MAX, secs(100_000)));
++    }
++
++    #[test]
+     fn a_slow_card_gets_the_memory_of_the_one_without_rays_back_as_soon() {
+         let seconds = Duration::from_secs;
+         assert!(settled(300, seconds(5)) && settled(300, seconds(2)), "at 60 pictures a second and at 150, as ever");

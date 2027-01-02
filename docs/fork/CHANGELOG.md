@@ -8,7 +8,7 @@ Based on [Suspect v3.3.1](https://github.com/DKSus17/Suspect/releases/tag/v3.3.1
 
 SUSPECT NATIVE:
 
-- Includes [pull request 70](https://github.com/DKSus17/Suspect/pull/70) by Exxxy, which no release of the original has yet: shorter mesh shaders, less waiting on the PCIe bus, and the picture's exposure handed to DLSS models J and K.
+- Includes [pull request 70](https://github.com/DKSus17/Suspect/pull/70) by Exxxy, which was closed without being merged: shorter mesh shaders, less waiting on the PCIe bus, and the picture's exposure handed to DLSS models J and K.
 - The pull request also lowers the recording threads to the game's own 5 on NVIDIA cards, which turns on asynchronous compute. Here the default is still half of the processor's threads, 6 to 8. On an RTX 4060 Ti with a Ryzen 7 5800X3D at 1080p, the card waited 4.9 ms a frame for work with 5 threads and 2.8 ms with 8, in two short sessions. To try asynchronous compute, set **F1 → Advanced → Recording threads** to the game's own 5.
 - On NVIDIA cards, two compute shaders after Tequila and vodka-continued replace the game's. On an RTX 4060 Ti at 1080p, with made-up inputs, the second filter of the reflections went from 1.17 to 0.91 ms and the sun's distant shadow from 0.70 to 0.31 ms. `SUSPECT_NATIVE_SHORT_PROGRAMS=0` turns them off.
 - On Intel processors, the game's 19 `insertq` instructions, which only AMD's have, become plain code after LarpCity's larp. Each one used to raise an exception every time it ran. This has not been tried on an Intel processor yet. `SUSPECT_NATIVE_PATCH_INSERTQ=0` turns it off.

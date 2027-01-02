@@ -1,5 +1,5 @@
 > [!NOTE]
-> This is an unofficial fork of [DKSus17/Suspect](https://github.com/DKSus17/Suspect). The violet launcher and the Suspect Native of its [releases](https://github.com/brviictoor/Suspect/releases) are ours, and their [changes](docs/fork/CHANGELOG.md) are listed apart. Everything below is the original's.
+> This is an unofficial fork of [DKSus17/Suspect](https://github.com/DKSus17/Suspect). The violet launcher and the Suspect Native of its [releases](https://github.com/brviictoor/Suspect/releases) are mine, and their [changes](docs/fork/CHANGELOG.md) are listed apart. Everything below is the original's.
 
 <p align="center"><img src="docs/media/banner.png" width="100%" alt="Suspect"></p>
 
